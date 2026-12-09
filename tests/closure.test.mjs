@@ -34,7 +34,7 @@ test('a closed project refuses new work with the reason, and tells a scheduler 0
 });
 
 test('a closed project still serves its record and accepts what was already handed out', async () => {
-  for (const [m, p] of [['GET', '/board'], ['GET', '/tracks/self-match'], ['GET', '/submissions/8329'], ['GET', '/docs/README.md'], ['GET', '/job/12'], ['POST', '/result'], ['POST', '/return/5/files']]) {
+  for (const [m, p] of [['GET', '/board'], ['GET', '/tracks/self-match'], ['GET', '/submissions/8329'], ['GET', '/docs/README.md'], ['GET', '/job/12'], ['GET', '/department-protocol'], ['POST', '/result'], ['POST', '/return/5/files']]) {
     assert.equal((await call('md5', m, p)).passed, true, `${m} ${p}`);
   }
 });

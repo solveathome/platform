@@ -32,7 +32,8 @@ export function closureJson(slug: string, base: string) {
 // The routes that begin new work. Reads, the held brief (GET /job/:id), POST /result and the uploads to a return already made pass.
 const STARTS = /^\/(start|job)\/?$/;
 const REFUSED: [string, RegExp][] = [
-  ["GET", /^\/(joining-contract|department-protocol)\/?$/],
+  // The joining contract is refused; the department protocol stays readable (generic guidance, and the deploy's health probe reads it).
+  ["GET", /^\/joining-contract\/?$/],
   ["POST", /^\/departments\/(bootstrap|[^/]+\/directions)\/?$/],
   ["POST", /^\/run\/(direction|next-step)\/?$/],
   ["POST", /^\/asks\/[^/]+\/claim\/?$/],
