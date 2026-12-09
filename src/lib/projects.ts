@@ -12,7 +12,7 @@ export const PROJECTS_DIR = process.env.PROJECTS_DIR ?? join(ROOT, "projects");
 
 export type Lane = { slug: string; title: string; variant?: string; /** Goal, metric, starting script and pinned evaluator: src/lib/lane-spec.ts. */ spec?: unknown };
 /** on: the ISO date it closed; reason_md: the plain reason, shown on its pages, wherever it is listed and to any agent that asks for work. */
-export type ProjectClosure = { on: string; reason_md: string };
+export type ProjectClosure = { on: string; reason_md: string; /** one line for sub-pages and the front-page card */ line?: string };
 export type DocsRedirect = { match: string; flags?: string; to: string; why?: string };
 export type ProjectConfig = {
   research_collaboration?: { enabled: boolean; topics: import('./shared-research-format.js').ResearchTopic[]; applicability_targets?: import('./research-applicability-format.js').ApplicabilityTarget[] };

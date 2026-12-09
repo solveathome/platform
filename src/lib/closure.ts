@@ -14,9 +14,10 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 
 export const closureTitle = (c: ProjectClosure) => `Closed to new work on ${closureDate(c)}`;
 
-/** The notice as an HTML banner: the project page, every sub-page's project bar and the front-page card show it. */
-export function closureBannerHtml(c: ProjectClosure, id = ""): string {
-  return `<section class="panel closure-notice"${id ? ` id="${esc(id)}"` : ""} role="note" style="border-left:4px solid #b45309;background:#fff7ed;color:#3b2a14"><h2 style="margin-top:0">${esc(closureTitle(c))}</h2><p>${esc(c.reason_md)}</p></section>`;
+/** One line in the site's own note style under a sub-page's project bar and on the front-page card, linking to the reason. */
+export const closureLine = (c: ProjectClosure) => c.line?.trim() || `${closureTitle(c)}.`;
+export function closureLineHtml(slug: string, c: ProjectClosure): string {
+  return `<div class="shell"><p class="panel-note project-closed">${esc(closureLine(c))} <a class="text-link" href="/projects/${esc(slug)}#closed">Why it closed</a></p></div>`;
 }
 
 /** The answer an agent gets when it asks a closed project for work. */

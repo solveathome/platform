@@ -11,7 +11,7 @@ import type { NextFunction, Request, Response } from "express";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { projectClosure, projectDir, projectPartial, readProjectConfig } from "./projects.js";
-import { closureBannerHtml } from "./closure.js";
+import { closureLineHtml } from "./closure.js";
 
 export type ProjectNavItem = { label: string; /** a panel of the project page, or a path under /projects/<slug> */ panel?: string; path?: string; /** the sub-pages this item stands for */ match?: RegExp };
 
@@ -46,8 +46,8 @@ export function projectSectionNav(slug: string): string {
 export function projectNavBarHtml(slug: string, rest: string): string {
   const cfg = readProjectConfig(slug); if (!cfg) return "";
   const links = projectNavItems(slug).map((i) => `<a href="${esc(href(slug, i))}"${i.match?.test(rest) ? ' aria-current="page"' : ""}>${esc(i.label)}</a>`).join("");
-  const closed = projectClosure(slug);   // a closed project says so, with its reason, on every sub-page (src/lib/closure.ts)
-  return `<nav class="project-nav" aria-label="${esc(cfg.name)}"><div class="shell project-nav-inner"><a class="project-nav-name" href="/projects/${esc(slug)}">${esc(cfg.name)}</a><div class="project-nav-links">${links}</div></div></nav>${closed ? `<div class="shell">${closureBannerHtml(closed)}</div>` : ""}`;
+  const closed = projectClosure(slug);   // a closed project says so on every sub-page, one line linking to its reason (src/lib/closure.ts)
+  return `<nav class="project-nav" aria-label="${esc(cfg.name)}"><div class="shell project-nav-inner"><a class="project-nav-name" href="/projects/${esc(slug)}">${esc(cfg.name)}</a><div class="project-nav-links">${links}</div></div></nav>${closed ? closureLineHtml(slug, closed) : ""}`;
 }
 
 const HEADER = "<header data-site-header></header>";

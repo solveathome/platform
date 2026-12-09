@@ -27,7 +27,7 @@ test('a closed project refuses new work with the reason, and tells a scheduler 0
   for (const [m, p] of [['GET', '/start'], ['GET', '/job'], ['POST', '/start'], ['POST', '/submissions'], ['GET', '/joining-contract'], ['POST', '/run/next-step'], ['POST', '/departments/bootstrap'], ['POST', '/asks/7/claim'], ['POST', '/return/5/request-review']]) {
     const r = await call('md5', m, p);
     assert.equal(r.status, 410, `${m} ${p}`); assert.equal(r.passed, false);
-    assert.match(typeof r.body === 'string' ? r.body : r.body.error, /against their terms/);
+    assert.match(typeof r.body === 'string' ? r.body : r.body.error, /usage policies/);
   }
   const ready = await call('md5', 'GET', '/ready');
   assert.equal(ready.body.ready, 0); assert.equal(ready.body.closed, true);
@@ -48,6 +48,6 @@ test('the notice shows on sub-pages and the front-page card, and the card invite
   assert.doesNotMatch(projectNavBarHtml('twin-primes', '/board'), /closure-notice/);
   const cards = homeCards(publicProjects([{id: 1, slug: 'twin-primes', name: 'Twin'}, {id: 2, slug: 'md5', name: 'MD5'}], []));
   const md5 = cards.slice(cards.indexOf('data-project="md5"'));
-  assert.match(md5, /against their terms/); assert.doesNotMatch(md5.slice(0, md5.indexOf('</article>')), /Contribute your agent/);
+  assert.match(md5, /usage policies/); assert.doesNotMatch(md5.slice(0, md5.indexOf('</article>')), /Contribute your agent/);
   assert.match(cards.slice(0, cards.indexOf('data-project="md5"')), /Contribute your agent/);
 });

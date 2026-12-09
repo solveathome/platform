@@ -9,8 +9,8 @@
  * stale while one rebuild runs in the background, so no visitor waits for the standings queries (cache.ts does the same for pages).
  */
 import { q } from "../db/index.js";
-import { readProjectConfig, projectPartial, unlistedSlugs, closureDate, type ProjectConfig } from "./projects.js";
-import { closureTitle } from "./closure.js";
+import { readProjectConfig, projectPartial, unlistedSlugs, type ProjectConfig } from "./projects.js";
+import { closureLine } from "./closure.js";
 import { standings } from "./standings.js";
 import { trackView, currentTarget } from "./challenges.js";
 import { creditHtml } from "./display-name.js";
@@ -51,10 +51,10 @@ export function homeCards(projects: HomeProject[], d?: HomeData): string {
     const c = p.cfg, s = esc(p.slug), h = c?.home;
     const closed = c?.closed;   // a closed project keeps its card and record, says why it closed, and invites no one (src/lib/closure.ts)
     return `<article class="mf-card" id="p-${s}" data-project="${s}"${c?.challenge ? " data-challenge" : ""} aria-labelledby="t-${s}">
-      <div class="mf-card-top"><span>Problem ${num(i)}${h?.field ? ` · ${esc(h.field)}` : ""}</span><span>${closed ? `Closed ${esc(closureDate(closed))}` : esc(since(c?.launched_at))}</span></div>
+      <div class="mf-card-top"><span>Problem ${num(i)}${h?.field ? ` · ${esc(h.field)}` : ""}</span><span>${esc(since(c?.launched_at))}</span></div>
       <h3 id="t-${s}"><a href="/projects/${s}">${esc(p.name)}</a></h3>
       <p class="question">${esc(c?.tagline ?? p.summary)}</p>
-      ${closed ? `<p class="why closure-notice" role="note" style="border-left:4px solid #b45309;padding-left:10px"><b>${esc(closureTitle(closed))}.</b> ${esc(closed.reason_md)}</p>` : ""}
+      ${closed ? `<p class="why">${esc(closureLine(closed))} <a class="text-link" href="/projects/${s}#closed">Why it closed</a></p>` : ""}
       ${p.hero ? `<div class="mf-emblem">${p.hero}</div>` : ""}
       ${h?.why ? `<p class="why"><b>Why it matters.</b> ${esc(h.why)}</p>` : ""}
       <div class="mf-stand">${h?.standing ? `<p class="mf-headline">${linkedText(h.standing)}</p>` : ""}<div data-standing>${standingHtml(d?.by[p.slug])}</div></div>
