@@ -22,6 +22,7 @@ const md5 = JSON.parse(readFileSync(new URL('../projects/md5/project.json', impo
 // lists it as published and checks it is refused.
 const testConfig = structuredClone(md5);
 testConfig.challenge.tracks[2].targets = testConfig.challenge.tracks[2].targets.map(({inputs, ...t}) => t);
+delete testConfig.closed;   // MD5 closed to new work on Dec 9 2026 (src/lib/closure.ts); this fixture tests an open challenge
 writeFileSync(join(projectsDir, slug, 'project.json'), JSON.stringify({...testConfig, slug, name: 'Challenge test', listed: false}));   // hidden, to keep the hidden-project checks (MD5 itself went public on Oct 9 2026)
 
 const {migrate, q, one, pool} = await import('../src/db/index.ts');
