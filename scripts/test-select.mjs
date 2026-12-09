@@ -27,7 +27,7 @@ const names = (text, file) => pathKeys(file).some((k) => new RegExp(escape(k) + 
 const PROJECT_RULES = [
   [/^projects\/[^/]+\/lanes\//, ['tests/lane-spec.test.mjs', 'tests/lane-evaluator-db.test.mjs']],
   [/^projects\/[^/]+\/briefs\//, ['tests/brief.test.mjs', 'tests/brief-sections.test.mjs']],
-  [/^projects\/[^/]+\/project\.json$/, ['tests/brief.test.mjs', 'tests/project-nav.test.mjs', 'tests/lane-spec.test.mjs']],
+  [/^projects\/[^/]+\/project\.json$/, ['tests/brief.test.mjs', 'tests/project-nav.test.mjs', 'tests/closure.test.mjs', 'tests/lane-spec.test.mjs']],
 ];
 
 // What changes everything: the schema and the pool (every DB test boots through them), the compiler settings and the dependencies.

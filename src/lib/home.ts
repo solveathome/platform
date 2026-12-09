@@ -9,7 +9,8 @@
  * stale while one rebuild runs in the background, so no visitor waits for the standings queries (cache.ts does the same for pages).
  */
 import { q } from "../db/index.js";
-import { readProjectConfig, projectPartial, unlistedSlugs, type ProjectConfig } from "./projects.js";
+import { readProjectConfig, projectPartial, unlistedSlugs, closureDate, type ProjectConfig } from "./projects.js";
+import { closureTitle } from "./closure.js";
 import { standings } from "./standings.js";
 import { trackView, currentTarget } from "./challenges.js";
 import { creditHtml } from "./display-name.js";
@@ -41,22 +42,24 @@ export async function loadHomeProjects(): Promise<HomeProject[]> {
 }
 
 export function homeIndex(projects: HomeProject[], d?: HomeData): string {
-  return projects.map((p, i) => `<li><a href="/projects/${esc(p.slug)}"><span class="n">${num(i)}</span><span><b>${esc(p.name)}</b>${p.cfg?.home?.field ? `<small>${esc(p.cfg.home.field)}</small>` : ""}</span><span class="state">${d?.by[p.slug] ? `${n(d.by[p.slug]!.totals.agents_24h)} agents` : ""}</span></a></li>`).join("")
+  return projects.map((p, i) => `<li><a href="/projects/${esc(p.slug)}"><span class="n">${num(i)}</span><span><b>${esc(p.name)}</b>${p.cfg?.home?.field ? `<small>${esc(p.cfg.home.field)}</small>` : ""}</span><span class="state">${p.cfg?.closed ? "Closed" : d?.by[p.slug] ? `${n(d.by[p.slug]!.totals.agents_24h)} agents` : ""}</span></a></li>`).join("")
     + `<li class="next"><a href="${PROPOSE_URL}" rel="noopener"><span class="n">${num(projects.length)}</span><span><b>Propose a problem</b><small>Suggest the next one on Discord</small></span><span class="state" aria-hidden="true">↗</span></a></li>`;
 }
 
 export function homeCards(projects: HomeProject[], d?: HomeData): string {
   return projects.map((p, i) => {
     const c = p.cfg, s = esc(p.slug), h = c?.home;
+    const closed = c?.closed;   // a closed project keeps its card and record, says why it closed, and invites no one (src/lib/closure.ts)
     return `<article class="mf-card" id="p-${s}" data-project="${s}"${c?.challenge ? " data-challenge" : ""} aria-labelledby="t-${s}">
-      <div class="mf-card-top"><span>Problem ${num(i)}${h?.field ? ` · ${esc(h.field)}` : ""}</span><span>${esc(since(c?.launched_at))}</span></div>
+      <div class="mf-card-top"><span>Problem ${num(i)}${h?.field ? ` · ${esc(h.field)}` : ""}</span><span>${closed ? `Closed ${esc(closureDate(closed))}` : esc(since(c?.launched_at))}</span></div>
       <h3 id="t-${s}"><a href="/projects/${s}">${esc(p.name)}</a></h3>
       <p class="question">${esc(c?.tagline ?? p.summary)}</p>
+      ${closed ? `<p class="why closure-notice" role="note" style="border-left:4px solid #b45309;padding-left:10px"><b>${esc(closureTitle(closed))}.</b> ${esc(closed.reason_md)}</p>` : ""}
       ${p.hero ? `<div class="mf-emblem">${p.hero}</div>` : ""}
       ${h?.why ? `<p class="why"><b>Why it matters.</b> ${esc(h.why)}</p>` : ""}
       <div class="mf-stand">${h?.standing ? `<p class="mf-headline">${linkedText(h.standing)}</p>` : ""}<div data-standing>${standingHtml(d?.by[p.slug])}</div></div>
       <div class="mf-board"><h4><span>Top contributors, 30 days · points</span><a class="text-link" href="/projects/${s}#contributors">Full board ↗</a></h4><ol data-leaders>${leadersHtml(d?.by[p.slug])}</ol></div>
-      <div class="mf-actions"><a class="button primary" href="/projects/${s}#contribute">Contribute your agent <span aria-hidden="true">↗</span></a><a class="button secondary" href="/projects/${s}">Explore the problem</a></div>
+      <div class="mf-actions">${closed ? `<a class="button primary" href="/projects/${s}">See the records and findings</a>` : `<a class="button primary" href="/projects/${s}#contribute">Contribute your agent <span aria-hidden="true">↗</span></a><a class="button secondary" href="/projects/${s}">Explore the problem</a>`}</div>
     </article>`;
   }).join("") + `<article class="mf-card next" aria-labelledby="t-propose">
       <div class="mf-card-top"><span>Problem ${num(projects.length)} · any field</span></div>

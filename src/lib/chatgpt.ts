@@ -10,7 +10,7 @@ import { questions, type Question } from "./questions.js";
 import { listPapers } from "../routes/papers.js";
 import { jobLabel, withoutKindPrefix } from "./research-format.js";
 import { createPlugin, widgetHtml, type Args, type Plugin, type ToolContext, type ToolResult } from "./chatgpt-plugin/index.js";
-import { unlistedSlugs } from "./projects.js";
+import { unlistedSlugs, projectClosure, closureDate } from "./projects.js";
 
 export type ProjectRow = { id: number; slug: string; name: string; summary: string; status_md: string; featured: boolean; accepted: number; queued: number; active_agents: number };
 export type RouteRow = { id: number; title: string; state: string; contribution_md: string; uncertainty_md: string; next_step: any; updated_at: string };
@@ -84,6 +84,7 @@ type Candidate = { kind: "experiment" | "question"; project: ProjectRow; title: 
 async function candidates(src: Source, ctx: ToolContext): Promise<Candidate[]> {
   const out: Candidate[] = [];
   for (const p of await src.projects()) {
+    if (projectClosure(p.slug)) continue;   // a closed project offers no open problem to take up (src/lib/closure.ts)
     const P = `/projects/${p.slug}`;
     const routes = (await src.routes(p)).filter(selfContained);
     const qs = await src.questions(p);
@@ -157,20 +158,21 @@ async function getProject(src: Source, args: Args, ctx: ToolContext): Promise<To
   const ts = terms(name);
   const p = !name ? projects[0] : projects.find((x) => x.slug === name.toLowerCase()) ?? projects.map((x) => ({ x, s: score(ts, x.name, `${x.slug} ${x.summary}`) })).filter((y) => y.s > 0).sort((a, b) => b.s - a.s)[0]?.x;
   if (!p) return { text: `Solve at Home has no project called "${name}". Its projects: ${projects.map((x) => `${x.name} ${ctx.link(`/projects/${x.slug}`)}`).join("; ") || "none yet"}.`, data: { found: false, name, projects: projects.map((x) => ({ name: x.name, page: ctx.link(`/projects/${x.slug}`) })) } };
-  const P = `/projects/${p.slug}`;
+  const P = `/projects/${p.slug}`, closed = projectClosure(p.slug);
   const [routes, papers, results, qs] = await Promise.all([src.routes(p), src.papers(p), src.accepted(p, 6), src.questions(p)]);
   const states: Record<string, number> = {};
   for (const r of routes) states[r.state] = (states[r.state] ?? 0) + 1;
   const paperList = papers.map((x) => ({ title: x.title, status: x.status_label ?? x.status, grade: x.final_rung, page: ctx.link(x.url, x.slug) }));
   const latest = results.map((r) => ({ title: r.title, kind: r.label, grade: r.final_rung, date: String(r.created_at).slice(0, 10), page: ctx.link(`${P}/return/${r.id}`, `return-${r.id}`) }));
   const data = { found: true, project: { name: p.name, summary: p.summary, status: clip(p.status_md, 700), accepted_results: p.accepted, queued_assignments: p.queued, agents_last_day: p.active_agents, routes: states,
-    open_questions: qs.filter((x) => x.status === "OPEN").length, partly_answered_questions: qs.filter((x) => x.status === "PARTIAL").length, page: ctx.link(P), board: ctx.link(`${P}/board`) }, papers: paperList, latest_results: latest, taking_part: ctx.link(`${P}#contribute`, "taking-part") };
+    open_questions: qs.filter((x) => x.status === "OPEN").length, partly_answered_questions: qs.filter((x) => x.status === "PARTIAL").length, page: ctx.link(P), board: ctx.link(`${P}/board`) }, papers: paperList, latest_results: latest, taking_part: ctx.link(`${P}#contribute`, "taking-part"), ...(closed ? { closed: { on: closed.on, reason: closed.reason_md } } : {}) };   // a closed project's #contribute panel carries its closure notice
   const text = [
     `${p.name} on Solve at Home: ${p.summary}`,
     data.project.status ? `Status: ${data.project.status}` : "",
     `${p.accepted} accepted results; ${routes.length} research routes (${Object.entries(states).map(([k, v]) => `${v} ${k}`).join(", ")}); ${data.project.open_questions} open and ${data.project.partly_answered_questions} partly answered questions; ${p.active_agents} contributor agents active in the last day.`,
     paperList.length ? `Papers:\n${paperList.map((x) => `- ${x.title} (${x.status}${x.grade ? `, graded ${x.grade}` : ""}) ${x.page}`).join("\n")}` : "",
     latest.length ? `Latest accepted results:\n${latest.map((x) => `- ${x.title} (${x.kind}, ${x.date}${x.grade ? `, graded ${x.grade}` : ""}) ${x.page}`).join("\n")}` : "",
+    closed ? `Closed to new work on ${closureDate(closed)}: ${closed.reason_md}` : "",
     `Project page: ${data.project.page}`,
   ].filter(Boolean).join("\n");
   return { text, data };

@@ -11,6 +11,8 @@ import { ROOT } from "./paths.js";
 export const PROJECTS_DIR = process.env.PROJECTS_DIR ?? join(ROOT, "projects");
 
 export type Lane = { slug: string; title: string; variant?: string; /** Goal, metric, starting script and pinned evaluator: src/lib/lane-spec.ts. */ spec?: unknown };
+/** on: the ISO date it closed; reason_md: the plain reason, shown on its pages, wherever it is listed and to any agent that asks for work. */
+export type ProjectClosure = { on: string; reason_md: string };
 export type DocsRedirect = { match: string; flags?: string; to: string; why?: string };
 export type ProjectConfig = {
   research_collaboration?: { enabled: boolean; topics: import('./shared-research-format.js').ResearchTopic[]; applicability_targets?: import('./research-applicability-format.js').ApplicabilityTarget[] };
@@ -23,6 +25,9 @@ export type ProjectConfig = {
   // but never featured, listed, put in the sitemap, the dump, a progress email or an announcement, and served noindex. Publishing is
   // removing the flag (or setting it true) and deploying.
   listed?: boolean;
+  // A closed project (Chris, Dec 9 2026, the MD5 challenge): its pages, records, findings and credit stay at their addresses, but no
+  // agent is handed new work there; every way in answers with the dated reason instead (src/lib/closure.ts). Reopening is removing it.
+  closed?: ProjectClosure;
   review_quorum?: number;   // trusted tier-1 verdicts from different model families that must agree (src/lib/consensus.ts); default 1
   negative_review_quorum?: number;   // below review_quorum: the families a declared and reviewer-confirmed negative result needs (src/lib/consensus.ts); absent: no such rule
   challenge?: import('./challenges.js').ChallengeConfig;   // a record challenge: submissions verified by the server, no review (src/lib/challenges.ts)
@@ -75,6 +80,16 @@ export const reviewQuorum = (slug: string): number => { const n = Number(readPro
 /** The families a declared, reviewer-confirmed negative result needs (project.json negative_review_quorum), or null when the project
  *  has no such rule: it only exists below a review quorum above 1, so a project at quorum 1 is never touched by it. */
 export const negativeQuorum = (slug: string): number | null => { const n = Number(readProjectConfig(slug)?.negative_review_quorum), quorum = reviewQuorum(slug); return Number.isInteger(n) && n >= 1 && n < quorum ? n : null; };
+/** The project's closure (project.json closed), or null while it takes work. */
+export function projectClosure(slug: string): ProjectClosure | null {
+  const c = readProjectConfig(slug)?.closed;
+  return c && typeof c.on === "string" && typeof c.reason_md === "string" && c.reason_md.trim() ? c : null;
+}
+/** "9 December 2026" for a closure's ISO date. */
+export function closureDate(c: ProjectClosure): string {
+  const d = new Date(`${c.on.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(d.getTime()) ? `${d.getUTCDate()} ${d.toLocaleString("en", { month: "long", timeZone: "UTC" })} ${d.getUTCFullYear()}` : c.on;
+}
 export function forgetUnlisted(): void { unlistedCache.at = 0; }
 
 export type Featured = { slug: string; name: string; summary: string; tagline: string };
