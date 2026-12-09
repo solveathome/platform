@@ -1,6 +1,7 @@
 import {recordAllPublications} from "./lib/document-record.js";
 import express from "express";
 import { projectNavBar } from "./lib/project-nav.js";
+import { closedProjectGate } from "./lib/closure.js";
 import { wantsHtml } from "./lib/negotiate.js";
 import { notFound } from "./lib/not-found.js";
 import { readFileSync } from "node:fs";
@@ -111,6 +112,7 @@ app.get("/auth/github", githubStart);
 app.get("/auth/github/callback", githubCallback);
 app.post("/auth/logout", logout);
 // A record challenge answers its own pages and API first; every other project passes straight through (src/routes/challenges.ts).
+app.use("/projects/:slug", closedProjectGate(() => process.env.BASE_URL ?? "http://localhost:8600"));   // a closed project hands out no new work (src/lib/closure.ts)
 app.use("/projects/:slug", challenges);
 app.use("/projects/:slug", job);
 app.use("/projects/:slug", lane);

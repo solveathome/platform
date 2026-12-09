@@ -30,7 +30,7 @@ No push or deploy runs the whole suite. The pre-push hook (`scripts/pre-push.sh`
 | A test file | that test |
 | `projects/<slug>/lanes/` | `lane-spec`, `lane-evaluator-db` |
 | `projects/<slug>/briefs/` | `brief`, `brief-sections` |
-| `projects/<slug>/project.json` | `brief`, `project-nav`, `lane-spec` |
+| `projects/<slug>/project.json` | `brief`, `project-nav`, `closure`, `lane-spec` |
 | `tsconfig.json`, `package-lock.json`, the dependencies in `package.json` | everything |
 
 "Names the file" means the test's text holds its path (`src/lib/credit.ts`, `src/lib/credit`, `public/assets/ui.js`): an import or a read. A file reached only through another module is covered by the typecheck, not by a test the hook picks; when your change moves behaviour through such a path, run the tests below by hand. DB tests need `TEST_DATABASE_URL`, or the dev Postgres on `:5434`, where a throwaway database is made and dropped (`scripts/test-db-env.sh`); without either the push is refused.
