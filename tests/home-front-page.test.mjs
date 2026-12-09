@@ -21,7 +21,7 @@ test("MD5 is public (Oct 9 2026): the second card, a record challenge, before Pr
   assert.match(cards, /data-project="md5" data-challenge /);
   // Closed to new work on Dec 9 2026 (src/lib/closure.ts): the card keeps its place and record, says why, and invites no one.
   assert.doesNotMatch(cards, /href="\/projects\/md5#contribute"/);
-  assert.match(cards, /Closed 9 December 2026/);
+  assert.match(cards, /<p class="why">Closed to new work on 9 December 2026, after AI providers tightened their usage policies\. <a class="text-link" href="\/projects\/md5#closed">Why it closed<\/a><\/p>/);
   assert.match(index, /<b>MD5 Research Challenge<\/b>[^]*?<span class="state">Closed<\/span>/);
   assert.match(index, /<span class="n">003<\/span><span><b>Propose a problem<\/b>/);
 });
