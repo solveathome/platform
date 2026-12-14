@@ -26,7 +26,8 @@ const EVERY_MS = 10 * 60_000;
  *  exists: a demoted site sends search engines nothing until the marker is removed (#r633). Server01 has no mba checkout, so the
  *  marker is mirrored here by hand. */
 export const SEARCH_DEMOTED = true;
-export const searchDemoted = () => SEARCH_DEMOTED || process.env.SEARCH_DEMOTED === "1";
+/** SEARCH_DEMOTED=0 in the environment turns it off for the unit tests only; production sets nothing. */
+export const searchDemoted = () => process.env.SEARCH_DEMOTED === "0" ? false : SEARCH_DEMOTED || process.env.SEARCH_DEMOTED === "1";
 
 /** The most urls one run sends (#r2532): max(25, 10 % of the sitemap). */
 export const runCap = (sitemapSize: number) => Math.max(25, Math.ceil(sitemapSize * 0.1));

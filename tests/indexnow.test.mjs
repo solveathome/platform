@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 // #sah-bing-indexnow: IndexNow's key file, what is pinged and from where. Bing had never indexed the site.
 process.env.BASE_URL = "https://example.org";
 delete process.env.INDEXNOW_KEY; delete process.env.INDEXNOW_ENABLED;
+process.env.SEARCH_DEMOTED = "0";   // the ping tests below run as a site that is not demoted; solveathome.org is (src/lib/indexnow.ts)
 const { indexNowKey, indexNowEnabled, changedUrls, ping, indexNowTick, ENDPOINT } = await import("../src/lib/indexnow.ts");
 const { seo } = await import("../src/routes/seo.ts");
 const express = (await import("express")).default;
@@ -100,12 +101,12 @@ test("once a site was pinged, the whole sitemap is never sent again (a bulk re-d
   assert.deepEqual(out, []); assert.equal(pinged, false);
 });
 
-test("SEARCH_DEMOTED sends nothing (#r633); it is off for this site", async () => {
-  assert.equal(SEARCH_DEMOTED, false); assert.equal(searchDemoted(), false);
+test("SEARCH_DEMOTED sends nothing (#r633); it is on for this site (demoted, 14 Dec 2026)", async () => {
+  assert.equal(SEARCH_DEMOTED, true); assert.equal(searchDemoted(), false);   // SEARCH_DEMOTED=0 above, for the ping tests
   process.env.SEARCH_DEMOTED = "1";
   try {
     let pinged = false;
     assert.deepEqual(await indexNowTick(async () => site(3, ""), { load: async () => new Map(), save: async () => {} }, async () => { pinged = true; return [202]; }), []);
     assert.equal(pinged, false);
-  } finally { delete process.env.SEARCH_DEMOTED; }
+  } finally { process.env.SEARCH_DEMOTED = "0"; }
 });
