@@ -1,0 +1,11 @@
+{
+  "_about": "scripts/change-gate.mjs (unchanged copy of mba tools/change-gate), run by scripts/deploy-check.sh on server01 before the new slot starts: the new image on a throwaway copy of the live database, rendered as live (BASE_URL https://solveathome.org), compared with the live site. A deploy that would move more sitemap dates, add more URLs, drop URLs (demoted) or change more pages' bytes than the limits allow is refused and the live slot keeps serving. Shares are mba-3329's proposal from Chris's rewrite limits (#r2534, #r2398, #r3072), not his numbers. Nothing is ignored in the byte compare: the site strips nothing from its ETag (src/routes/seo.ts STRIP = []). Runtime date moves (volunteers' returns and triage) are budgeted in src/lib/sitemap-budget.ts with the same shares.",
+  "site": "https://solveathome.org",
+  "sitemap": "/sitemap.xml",
+  "demoted": true,
+  "weekShare": 0.05,
+  "growthShare": 0.1,
+  "bytes": "live-sample:60",
+  "bytesShare": 0.05,
+  "ignore": []
+}

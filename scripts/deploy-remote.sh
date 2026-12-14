@@ -14,6 +14,12 @@ if ! compose build "backend-$target" >/tmp/solveathome-build.log 2>&1; then
   echo "BUILD FAILED: backend-${live:-$legacy} keeps serving; the checkout goes back to $prev"; tail -20 /tmp/solveathome-build.log
   git reset -q --hard "$prev"; exit 1
 fi
+# The change gate (scripts/deploy-check.sh, mba #r3072): the new image on a copy of the live database must not move more sitemap
+# dates, add or drop more URLs or change more pages' bytes than the budgets allow. Refused: the new slot never starts.
+if ! bash scripts/deploy-check.sh "solveathome-backend-$target"; then
+  echo "CHANGE GATE REFUSED: backend-${live:-$legacy} keeps serving; the checkout goes back to $prev"
+  git reset -q --hard "$prev"; exit 1
+fi
 compose up -d --no-deps --no-build "backend-$target" 2>&1 | grep -v "orphan" | tail -1
 ok=0
 for i in $(seq 1 30); do

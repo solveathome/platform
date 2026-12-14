@@ -1840,6 +1840,16 @@ CREATE TABLE IF NOT EXISTS indexnow_pings (
   pinged_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The sitemap's date and growth budget (14 Dec 2026, mba #r3072, #r2534, #r2398; src/lib/sitemap-budget.ts): the date each listed
+-- page shows. A page's date moves here only within the rolling budget; a page is listed (listed_at) only within the growth budget.
+-- The first sitemap build on an empty table records every page as it is (listed_at NULL), so turning it on moves nothing.
+CREATE TABLE IF NOT EXISTS sitemap_dates (
+  path text PRIMARY KEY,
+  lastmod text,
+  listed_at timestamptz,
+  moved_at timestamptz
+);
+
 -- Blind second review (Oct 16 2026, src/lib/second-review.ts): every final acceptance gets one recorded draw, sampled or not, so the
 -- sample can be recomputed from the dump (rule sha256-v1, rate 10-20%, 15% by default). A sampled return gets one review job
 -- (jobs.second_review_id) for a model family and a handle outside excluded_families and excluded_users, who is not shown the
