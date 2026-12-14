@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parseResearch, nextStep, withoutTimeAllowance} from '../src/lib/research-format.ts';
-import {parseVerificationPlan, fingerprint, judgmentBudget, parseCheckBlocker, isCompletedCheck} from '../src/lib/verification.ts';
+import {parseVerificationPlan, fingerprint, judgmentBudget, parseCheckBlocker, isCompletedCheck, elapsedText} from '../src/lib/verification.ts';
 import {researchPolicy, portfolioOrder} from '../src/lib/scheduler.ts';
 import {routeFilesMd} from '../src/lib/research.ts';
 
@@ -131,4 +131,9 @@ test('a next_step loses a leading time allowance at intake and keeps its mathema
 test('an empty research payload is no research (#mba-sah-bot-feedback-fixes, fix 16)', () => {
   assert.equal(parseResearch(null), null); assert.equal(parseResearch({}), null);
   assert.throws(() => parseResearch({outcome: 'progress'}), /evidence_md/);
+});
+
+test('a sub-second check reads "under a second", never "0 s"',()=>{
+  assert.equal(elapsedText(0),'under a second');assert.equal(elapsedText(0.4),'under a second');assert.equal(elapsedText('0.999'),'under a second');
+  assert.equal(elapsedText(1),'1 s');assert.equal(elapsedText(1.4),'1 s');assert.equal(elapsedText('59.6'),'60 s');
 });
