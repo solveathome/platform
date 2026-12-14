@@ -160,12 +160,14 @@ async function buildState(): Promise<SitemapState> {
 // demoted site); the deploy gate now counts their bytes (scripts/gate-html.mjs). The cutover id is mba-3383-w7's proposal.
 const NUMBERED = /^\/projects\/[^/]+\/(return|research-routes)\/(\d+)$/;
 export const SUBMISSIONS_INDEXABLE_THROUGH = 8396;   // the newest submission on 14 Dec 2026 (MD5 closed; none since 27 Nov)
-export function heldFromIndex(path: string, s: Pick<SitemapState, "listed" | "held" | "top">): boolean {
-  if (s.listed.has(path)) return false;
-  if (s.held.has(path)) return true;
-  const m = NUMBERED.exec(path);
+export function heldFromIndex(raw: string, s: Pick<SitemapState, "listed" | "held" | "top">): boolean {
+  // The slash and case twins (/return/N/, /Projects/...) answer 200 with the page's canonical; they are held with it.
+  const path = raw.length > 1 ? raw.replace(/\/+$/, "") : raw, lower = path.replace(/^\/projects\//i, "/projects/");
+  if (s.listed.has(path) || s.listed.has(lower)) return false;
+  if (s.held.has(path) || s.held.has(lower)) return true;
+  const m = NUMBERED.exec(lower);
   if (m) return Number(m[2]) > (s.top[m[1]] ?? Infinity);
-  const sub = /^\/projects\/[^/]+\/submissions\/(\d+)$/.exec(path);
+  const sub = /^\/projects\/[^/]+\/submissions\/(\d+)$/.exec(lower);
   return !!sub && Number(sub[1]) > SUBMISSIONS_INDEXABLE_THROUGH;
 }
 export async function sitemapState(): Promise<SitemapState> {
