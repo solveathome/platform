@@ -13,7 +13,7 @@ import { shareMeta } from "../lib/share.js";
 import { notFoundPage } from "../lib/seo.js";
 import { crediter } from "../lib/display-name.js";
 import { assignmentMutation } from "../lib/assignments.js";
-import { isListed, projectPartial, readProjectConfig } from "../lib/projects.js";
+import { isListed, projectClosure, projectPartial, readProjectConfig } from "../lib/projects.js";
 import { ChallengeError, challengeConfig, currentTarget, fmtValue, prefix, publicSubmission, submissionRow, submit, trackByLane, trackById, trackView, verify, metricOf, recordLead,
   type ChallengeConfig, type ChallengeTrack, type TrackView, type Namespace, VERIFIER_VERSION, LIVE_SQL, reconcileRecordCredit, submissionSource, jobSubmissions } from "../lib/challenges.js";
 import { redactHarnessIds } from "../lib/files.js";
@@ -24,6 +24,11 @@ const OWNERS = () => new Set((process.env.OWNER_HANDLES ?? "").split(",").map((s
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const iso = (d: any) => d ? new Date(d).toISOString() : "";
 const utc = (d: any) => d ? iso(d).slice(0, 16).replace("T", " ") + " UTC" : "";
+// The moment the record charts end at (mba ask 13056, kind 4): a closed project's records stand still, so its charts and their
+// "Verified records" stamp end at the closure day (or a later receipt from work handed out before it), not at the render's clock.
+// Rendering the clock rewrote the MD5 project page on every request and its three track pages every day, with no change on record.
+// An open challenge still runs to now: its chart is live by design.
+const chartsEnd = (slug: string, receipts: number[]) => { const c = projectClosure(slug); return c ? new Date(Math.max(Date.parse(`${c.on}T00:00:00Z`), ...receipts)) : new Date(); };
 const safeUrl = (u: string) => /^https:\/\//.test(u) ? u : "#";
 
 /** Resolve a challenge project; anything else goes on to the research routes. */
@@ -200,8 +205,8 @@ export async function challengeChartsSection(problemId: number, slug: string): P
   const cfg = challengeConfig(slug); if (!cfg) return "";
   const P = `/projects/${slug}`, name = await crediter();
   const all = await views(problemId, cfg, "live");
-  const now = new Date();
   const receipts = all.flatMap(({ view }) => view.steps.map((s) => new Date(s.received_at).getTime()));
+  const now = chartsEnd(slug, receipts);
   const first = receipts.length ? Math.min(...receipts) : undefined;
   const cards = all.map(({ track, view }) => recordCard(track, view, P, name, now, first)).join("");
   return `${STYLE}<section class="panel cc-charts" aria-labelledby="cc-charts-title">
@@ -259,7 +264,7 @@ ${lead && view.best && view.target ? `<section class="cc-record-banner" aria-lab
 <div class="cc-prose">${mdLite(track.spec_md)}</div>
 <section class="panel"><h2>Verified platform submission history</h2>
 <div class="cc-figures"><span class="cc-better">${track.better === "higher" ? "▲ Higher is better" : "▼ Lower is better"}</span><span>Platform best: ${bestLink(track, view, P)}</span><span>Submissions: <b>${view.submissions}</b></span>${view.target ? `<span>${lead ? "Best known before solveathome" : "Best published result"}, verified by us: ${targetLink(track, view.target)}</span>` : ""}</div>
-${chartSvg(track, view, P)}${legend(track, view, P, name, 100)}</section>
+${chartSvg(track, view, P, chartsEnd(p.slug, view.steps.map((s) => new Date(s.received_at).getTime())))}${legend(track, view, P, name, 100)}</section>
 ${track.better === "higher" ? `<section class="panel"><h2>Site milestones</h2>${view.milestones.length ? `<div class="cc-wrap"><table class="cc-table"><thead><tr><th>Milestone</th><th>Reached by</th><th>Submission</th><th>Received</th></tr></thead><tbody>${view.milestones.map((m) => `<tr><td>${m.value}</td><td>${name(m.handle)}</td><td><a href="${P}/submissions/${m.submission_id}">#${m.submission_id}</a></td><td>${esc(utc(m.received_at))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="cc-note">No milestone reached yet. A score of 0 is valid and earns none; a jump from 8 to 12 awards 9 through 12 to the same submission.</p>`}</section>` : ""}
 <section class="panel"><h2>Personal bests</h2>${view.personal.length ? `<div class="cc-wrap"><table class="cc-table"><thead><tr><th>Contributor</th><th>Best</th><th>Submission</th><th>Submissions</th></tr></thead><tbody>${view.personal.map((r) => `<tr><td>${name(r.handle)}</td><td>${esc(fmtValue(track, r.best))}</td><td><a href="${P}/submissions/${r.submission_id}">#${r.submission_id}</a></td><td>${r.submissions}</td></tr>`).join("")}</tbody></table></div>` : `<p class="cc-note">Nobody yet.</p>`}</section>
 <section class="panel"><h2>Published targets</h2><p class="cc-note">The best published results we located and verified ourselves: a reference line, never our progress, and not a claim of worldwide optimality. Every earlier target stays listed.</p><div class="cc-wrap"><table class="cc-table"><thead><tr><th>Value</th><th>Credit and source</th><th>Checked</th><th>Status</th></tr></thead><tbody>${[...track.targets].reverse().map((t) => `<tr><td>${esc(fmtValue(track, t.value))}</td><td>${esc(t.credit)}, <a href="${esc(safeUrl(t.source_url))}" rel="noopener nofollow">${esc(t.source_label)}</a>${t.detail ? `<br><span class="cc-note">${esc(t.detail)}</span>` : ""}</td><td>${esc(t.checked)}</td><td>${t.superseded_on ? `superseded ${esc(t.superseded_on)}${t.superseded_note ? `: ${esc(t.superseded_note)}` : ""}` : "current"}</td></tr>`).join("")}</tbody></table></div></section>
