@@ -14,7 +14,9 @@ import { ROOT } from "../lib/paths.js";
 import { readPublication, publishedDocument } from "../lib/document-publication.js";
 import { BASE, readerDoc } from "../lib/seo.js";
 import { unlistedSlugs } from "../lib/projects.js";
-import { indexNowKey } from "../lib/indexnow.js";
+import { indexNowKey, searchDemoted } from "../lib/indexnow.js";
+import { budgetSitemap } from "../lib/sitemap-budget.js";
+import { createHash } from "node:crypto";
 import { challengeConfig, trackView } from "../lib/challenges.js";
 import { projectDir } from "../lib/projects.js";
 import { TERMS_VERSION } from "../lib/terms.js";
@@ -66,6 +68,17 @@ const day = (d: string | Date | null | undefined) => { if (!d) return undefined;
 // lists the newest of what they list, the trust page its newest grant, revocation or member review, the plain-language page its
 // file's date (a deploy's git pull touches only changed files; the image copy keeps mtimes), a document its Modified date, and the
 // home page the newest return anywhere. The same day is the page's Last-Modified header (pageValidators) and its dateModified.
+// The plain-language page's date was its file's mtime, which a fresh clone or a copy without mtimes would move to the day of the
+// deploy. Now: the day recorded for the file's exact bytes (the live date on 14 Dec 2026, mba #r3072); an edit that changes the
+// bytes has no entry and takes its mtime (a real change, budgeted like any other date). Record a new day here when you edit one.
+const UNDERSTANDING_DAYS: Record<string, { sha256: string; day: string }> = {
+  "twin-primes": { sha256: "e5e356b6b72600f344f503827ad9bb6885081a59fb8f657142aaa41af0773d9c", day: "2026-10-27" },
+};
+function understandingDay(slug: string, file: string): string | Date {
+  const known = UNDERSTANDING_DAYS[slug];
+  if (known && createHash("sha256").update(readFileSync(file)).digest("hex") === known.sha256) return known.day;
+  return statSync(file).mtime;
+}
 const newest = (...ds: (string | Date | null | undefined)[]) => ds.map(day).filter((d): d is string => !!d).sort().at(-1);
 export async function sitemapUrls(): Promise<Url[]> {
   const home: Url = { loc: "/" };
@@ -78,7 +91,7 @@ export async function sitemapUrls(): Promise<Url[]> {
     const routesIndex: Url = { loc: `${P}/research-routes` }, docsIndex: Url = { loc: `${P}/docs` };
     urls.push({ loc: P, lastmod: p.last }, { loc: `${P}/board`, lastmod: p.last },
       { loc: `${P}/trust`, lastmod: newest(...members.flatMap((m: any) => [m.granted_at, m.last_review]), ...hist.flatMap((h: any) => [h.granted_at, h.revoked_at])) }, routesIndex, docsIndex);
-    if (readUnderstanding(p.slug)) { const d = projectDir(p.slug); urls.push({ loc: `${P}/understanding`, lastmod: d ? statSync(join(d, "understanding.md")).mtime : undefined }); }
+    if (readUnderstanding(p.slug)) { const d = projectDir(p.slug); urls.push({ loc: `${P}/understanding`, lastmod: d ? understandingDay(p.slug, join(d, "understanding.md")) : undefined }); }
     // A paper page also lists its versions (returns) and referee reports, a route page its investigation history: a new one is
     // new text on the page even when the paper or route itself stays as it was (mba ask 7118), so the newest of them counts too.
     for (const x of await q(`SELECT pa.slug, GREATEST(pa.content_at,
@@ -116,20 +129,24 @@ export async function sitemapUrls(): Promise<Url[]> {
   return urls;
 }
 
-/** The sitemap as absolute url -> lastmod day, for IndexNow's change check. */
+/** The sitemap as absolute url -> lastmod day, for IndexNow's change check: the budgeted sitemap as served, so a ping can only
+ *  name a page whose shown date really moved or that was really listed (mba #r3072). */
 export async function sitemapSnapshot(): Promise<Map<string, string>> {
-  return new Map((await sitemapUrls()).slice(0, MAX_URLS).map((u) => [loc(u.loc), day(u.lastmod) ?? ""]));
+  const s = await sitemapState();
+  return new Map([...s.listed].map(([p, d]) => [BASE() + p, d ?? ""]));
 }
 
 // The sitemap and every page's lastmod come from one copy, built from the database and held for ten minutes (served stale while
 // it rebuilds), so the sitemap, a page's Last-Modified and its dateModified always name the same day.
-type SitemapState = { at: number; xml: string; byPath: Map<string, string>; newest?: string };
+type SitemapState = { at: number; xml: string; byPath: Map<string, string>; listed: Map<string, string | undefined>; newest?: string };
 let cached: SitemapState | null = null, building: Promise<SitemapState> | null = null;
 async function buildState(): Promise<SitemapState> {
-  const urls = (await sitemapUrls()).slice(0, MAX_URLS), byPath = new Map<string, string>();
-  for (const u of urls) { const d = day(u.lastmod); if (d) byPath.set(loc(u.loc).slice(BASE().length) || "/", d); }
-  return { at: Date.now(), byPath, newest: [...byPath.values()].sort().at(-1),
-    xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `<url><loc>${xmlEsc(loc(u.loc))}</loc>${day(u.lastmod) ? `<lastmod>${day(u.lastmod)}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n` };
+  // What the rows say now, then the date and growth budget (src/lib/sitemap-budget.ts): a held page keeps the date it shows.
+  const wanted = (await sitemapUrls()).slice(0, MAX_URLS).map((u): [string, string | undefined] => [loc(u.loc).slice(BASE().length) || "/", day(u.lastmod)]);
+  const listed = await budgetSitemap(wanted, searchDemoted()), byPath = new Map<string, string>();
+  for (const [p, d] of listed) if (d) byPath.set(p, d);
+  return { at: Date.now(), byPath, listed, newest: [...byPath.values()].sort().at(-1),
+    xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...listed].map(([p, d]) => `<url><loc>${xmlEsc(BASE() + p)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n` };
 }
 export async function sitemapState(): Promise<SitemapState> {
   if (cached && Date.now() - cached.at <= TTL_MS) return cached;

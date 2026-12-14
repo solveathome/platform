@@ -21,10 +21,11 @@ export const ENDPOINT = "https://api.indexnow.org/indexnow";
 const BATCH = 10_000;   // the protocol's limit per request
 const EVERY_MS = 10 * 60_000;
 
-/** Off for solveathome.org. On (true, or SEARCH_DEMOTED=1 in the container's env) while mba notes/demoted/solveathome.org.md
+/** On for solveathome.org since 14 Dec 2026 (demoted since about 1 Nov; mba #mba-sites-change-limits-fix-all-sites: 392 urls were
+ *  pinged 11-14 Dec while demoted). On (true, or SEARCH_DEMOTED=1 in the container's env) while mba notes/demoted/solveathome.org.md
  *  exists: a demoted site sends search engines nothing until the marker is removed (#r633). Server01 has no mba checkout, so the
  *  marker is mirrored here by hand. */
-export const SEARCH_DEMOTED = false;
+export const SEARCH_DEMOTED = true;
 export const searchDemoted = () => SEARCH_DEMOTED || process.env.SEARCH_DEMOTED === "1";
 
 /** The most urls one run sends (#r2532): max(25, 10 % of the sitemap). */
