@@ -47,7 +47,7 @@ import { pathGuard } from "./lib/guards.js";
 import { responseCache, warmCache } from "./lib/cache.js";
 import { shareMeta, SITE_DESCRIPTION } from "./lib/share.js";
 import { jsonLd, noindexPath, notFoundPage, ORGANIZATION, WEBSITE } from "./lib/seo.js";
-import { seo, sitemapSnapshot, pageValidators } from "./routes/seo.js";
+import { seo, sitemapSnapshot, pageValidators, seedKeptPages } from "./routes/seo.js";
 import { startIndexNow } from "./lib/indexnow.js";
 import { visualizations, visualizationsRoot } from "./routes/visualizations.js";
 import { mountPlugin } from "./lib/chatgpt-plugin/express.js";
@@ -201,6 +201,8 @@ migrate().then(async () => {
   const srv = app.listen(port, () => {
     console.log(`solveathome on :${port}`);
     startIndexNow(sitemapSnapshot);
+    // Every listed page with no kept text yet is visited once, so its text waits with its date from now on (src/lib/kept-pages.ts).
+    seedKeptPages();
     // The front page's figures are built before the first visitor and kept inside their stale window (src/lib/home.ts).
     const warm = () => warmHome().catch((e) => console.error("home warm:", e?.message ?? e));
     warm(); setInterval(warm, 5 * 60_000).unref();

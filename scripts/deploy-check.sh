@@ -26,7 +26,7 @@ docker exec solveathome-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRE
 echo "gate: database copied in $(( $(date +%s) - t0 ))s"
 # The site's own settings that shape a page, without any key that sends something (mail, Discord, OAuth secret) or the live DB.
 env=$(mktemp); grep -E '^(NODE_ENV|BASE_URL|SEED_REVIEWERS|OWNER_HANDLES|DUMPS_PUBLIC|MCP_WORK_BETA|GITHUB_CLIENT_ID|UMAMI[A-Z_]*|SPLASH_HOSTS)=' .env > "$env"
-printf 'PORT=8600\nDATABASE_URL=postgres://gate:gate@127.0.0.1:5432/gate\nINDEXNOW_ENABLED=0\nEMAIL_ENABLED=0\nANNOUNCE_ENABLED=0\n' >> "$env"
+printf 'PORT=8600\nDATABASE_URL=postgres://gate:gate@127.0.0.1:5432/gate\nINDEXNOW_ENABLED=0\nEMAIL_ENABLED=0\nANNOUNCE_ENABLED=0\nKEPT_VISITS=0\n' >> "$env"
 docker run -d --name "$n-app" --network "container:$n-pg" --env-file "$env" --user 1000:1000 --read-only --tmpfs /tmp --tmpfs /app/data/credentials --memory 4g \
   -v "$PWD/data/dumps:/app/data/dumps:ro" -v "$PWD/data/files:/app/data/files:ro" -v "$PWD/data/overlay:/app/data/overlay:ro" \
   -v "$PWD/data/repos:/app/data/repos:ro" -v "$PWD/data/seed:/app/data/seed:ro" "$img" >/dev/null

@@ -28,6 +28,7 @@ import { OVERLAY, docsRoot } from "../lib/revisions.js";
 import * as roles from "../lib/roles.js";
 import { wantsHtml } from "../lib/negotiate.js";
 import { etagOf, httpDate, notModified, type Strip } from "../lib/validators.js";
+import { keptChoice, readKept, signedIn, withParts, writeKept, keptPaths, visit, type Kept } from "../lib/kept-pages.js";
 
 export const seo = Router();
 const REPOS = process.env.DOCS_DIR ?? join(ROOT, "data", "repos");
@@ -138,17 +139,22 @@ export async function sitemapSnapshot(): Promise<Map<string, string>> {
 
 // The sitemap and every page's lastmod come from one copy, built from the database and held for ten minutes (served stale while
 // it rebuilds), so the sitemap, a page's Last-Modified and its dateModified always name the same day.
+// version: a listed page's content version (the exact time of its newest change, as this build read it); waiting: listed pages whose
+// wanted day is later than the day shown (the budget holds their date), so their kept text waits too (src/lib/kept-pages.ts).
 type SitemapState = { at: number; xml: string; byPath: Map<string, string>; listed: Map<string, string | undefined>; newest?: string;
-  held: Set<string>; top: Record<string, number> };
+  held: Set<string>; top: Record<string, number>; version: Map<string, string>; waiting: Set<string> };
 let cached: SitemapState | null = null, building: Promise<SitemapState> | null = null;
 async function buildState(): Promise<SitemapState> {
   // What the rows say now, then the date and growth budget (src/lib/sitemap-budget.ts): a held page keeps the date it shows.
-  const wanted = (await sitemapUrls()).slice(0, MAX_URLS).map((u): [string, string | undefined] => [loc(u.loc).slice(BASE().length) || "/", day(u.lastmod)]);
-  const { listed, held } = await budgetSitemap(wanted, searchDemoted()), byPath = new Map<string, string>();
+  const urls = (await sitemapUrls()).slice(0, MAX_URLS), version = new Map<string, string>();
+  const wanted = urls.map((u): [string, string | undefined] => [loc(u.loc).slice(BASE().length) || "/", day(u.lastmod)]);
+  urls.forEach((u, i) => { const t = u.lastmod ? new Date(u.lastmod) : null; if (t && !Number.isNaN(t.getTime())) version.set(wanted[i][0], t.toISOString()); });
+  const { listed, held } = await budgetSitemap(wanted, searchDemoted()), byPath = new Map<string, string>(), waiting = new Set<string>();
   for (const [p, d] of listed) if (d) byPath.set(p, d);
+  for (const [p, d] of wanted) { const s = byPath.get(p); if (d && s && d > s) waiting.add(p); }
   const top: Record<string, number> = {};
   for (const [p] of wanted) { const m = NUMBERED.exec(p); if (m) top[m[1]] = Math.max(top[m[1]] ?? 0, Number(m[2])); }
-  return { at: Date.now(), byPath, listed, held, top, newest: [...byPath.values()].sort().at(-1),
+  return { at: Date.now(), byPath, listed, held, top, version, waiting, newest: [...byPath.values()].sort().at(-1),
     xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...listed].map(([p, d]) => `<url><loc>${xmlEsc(BASE() + p)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n` };
 }
 // The growth limit on what may be indexed (mba ask 13056, kinds 9 and 11; #r2398, #r2534, #r3072): a page the sitemap wants but the
@@ -162,7 +168,7 @@ const NUMBERED = /^\/projects\/[^/]+\/(return|research-routes)\/(\d+)$/;
 export const SUBMISSIONS_INDEXABLE_THROUGH = 8396;   // the newest submission on 14 Dec 2026 (MD5 closed; none since 27 Nov)
 export function heldFromIndex(raw: string, s: Pick<SitemapState, "listed" | "held" | "top">): boolean {
   // The slash and case twins (/return/N/, /Projects/...) answer 200 with the page's canonical; they are held with it.
-  const path = raw.length > 1 ? raw.replace(/\/+$/, "") : raw, lower = path.replace(/^\/projects\//i, "/projects/");
+  const path = raw.length > 1 ? raw.replace(/\/+$/, "") : raw, lower = canonicalPath(raw);
   if (s.listed.has(path) || s.listed.has(lower)) return false;
   if (s.held.has(path) || s.held.has(lower)) return true;
   const m = NUMBERED.exec(lower);
@@ -172,10 +178,29 @@ export function heldFromIndex(raw: string, s: Pick<SitemapState, "listed" | "hel
 }
 export async function sitemapState(): Promise<SitemapState> {
   if (cached && Date.now() - cached.at <= TTL_MS) return cached;
-  if (!building) building = buildState().then((s) => (cached = s)).finally(() => { building = null; });
+  if (!building) building = buildState().then((s) => { const prev = cached; cached = s; if (prev) visit(movedSince(prev, s)); return s; }).finally(() => { building = null; });
   if (cached) { building.catch((e) => console.error("sitemap rebuild:", e?.message ?? e)); return cached; }
   return building;
 }
+/** Listed pages whose date or content version moved since the last build and whose date is not waiting: visited once, so their kept
+ *  text is the one their new date stands for, taken when the date moved (src/lib/kept-pages.ts). */
+export function movedSince(prev: Pick<SitemapState, "byPath" | "version">, s: Pick<SitemapState, "byPath" | "version" | "waiting">): string[] {
+  return [...s.byPath.keys()].filter((p) => !s.waiting.has(p) && (prev.byPath.get(p) !== s.byPath.get(p) || prev.version.get(p) !== s.version.get(p)));
+}
+/** Once per process, a while after the boot: every listed page with no kept row is visited once, so it is kept as served now. */
+export function seedKeptPages(delayMs = 90_000): void {
+  if (process.env.KEPT_VISITS === "0") return;
+  setTimeout(async () => {
+    try {
+      const [s, have] = await Promise.all([sitemapState(), keptPaths()]);
+      const todo = [...s.byPath.keys()].filter((p) => !have.has(p));
+      console.log(`kept pages: ${have.size} kept, ${todo.length} listed pages to visit once`);
+      visit(todo);
+    } catch (e: any) { console.error("kept pages seed:", e?.message ?? e); }
+  }, delayMs).unref();
+}
+/** The path a slash or case twin stands for (/return/N/, /Projects/...): they answer 200 with the page's canonical. */
+const canonicalPath = (raw: string) => (raw.length > 1 ? raw.replace(/\/+$/, "") : raw).replace(/^\/projects\//i, "/projects/");
 /** A listed page's lastmod day (the sitemap's), by its path as the sitemap writes it. */
 export async function lastmodOf(path: string): Promise<string | undefined> {
   try { return (await sitemapState()).byPath.get(path); } catch { return undefined; }
@@ -199,10 +224,19 @@ export async function pageValidators(req: Request, res: Response, next: NextFunc
   if ((req.method !== "GET" && req.method !== "HEAD") || !(isMap || wantsHtml(req))) return next();
   let state: SitemapState | null = null;
   try { state = await sitemapState(); } catch (e: any) { console.error("validators:", e?.message ?? e); }
+  // The page's text waits with its date (src/lib/kept-pages.ts): for an anonymous reader of a listed page (no query string), the kept
+  // parts or, when its date moved, the page as rendered now, kept with that date. A failed read serves the page and keeps nothing.
+  const key = canonicalPath(path), shown = !isMap && state && !req.originalUrl.includes("?") && !signedIn(req) ? state.byPath.get(key) : undefined;
+  let kept: Kept | undefined, keptRead = false;
+  if (shown) try { kept = await readKept(key); keptRead = true; } catch (e: any) { console.error("kept page read:", e?.message ?? e); }
   const send = res.send.bind(res);
   res.send = ((body: any) => {
     const type = String(res.get("Content-Type") ?? "");
     if (res.statusCode === 200 && (typeof body === "string" || Buffer.isBuffer(body)) && (isMap ? type.includes("xml") : type.startsWith("text/html"))) {
+      if (shown && keptRead && state) {
+        const page = String(body), now = { day: shown, version: state.version.get(key) ?? shown, waiting: state.waiting.has(key) };
+        if (keptChoice(kept, now) === "kept") body = withParts(page, kept!.parts); else { writeKept(key, now.day, now.version, page); body = page; }
+      }
       const lastmod = isMap ? state?.newest : state?.byPath.get(path);
       const etag = etagOf(body, STRIP);
       res.setHeader("ETag", etag);
