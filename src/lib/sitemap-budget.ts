@@ -7,7 +7,10 @@
  * sitemap_dates keeps the date each listed page shows. Every sitemap build compares what the rows say now (the "wanted" day) with it:
  *  - a page whose wanted day is later than its shown day moves only while the rolling budget has room; otherwise it keeps its old
  *    date (and its Last-Modified, which is the same day) and moves at a later build, oldest change first. A day never goes back.
- *  - a page that was never listed enters the sitemap only within the growth budget; held, it is served as before but not listed yet.
+ *  - a page that was never listed enters the sitemap only within the growth budget; held, it is served (a volunteer's return and
+ *    its review need their page) but with X-Robots-Tag noindex, follow until it is listed, so the growth limit holds on what Google
+ *    may index, not only on the sitemap (mba ask 13056, kind 9: 128 new pages were served indexable on 12 Dec outside the
+ *    sitemap). Listing and indexable come together; the header is not in the HTML, so a page's bytes do not move when it is listed.
  *  - the first build on an empty table records every page as it is (the dates live today), so turning this on moves nothing.
  * Budgets, as the shared change gate counts them (mba tools/change-gate): pages already dated inside the window, by the dates shown.
  * Dates: 1 % a day (1,000+ urls), 5 % a week, and 2 % over 14 days while demoted. Growth: 10 % over 14 days and 2 % a day.
@@ -19,14 +22,14 @@ export const LIMITS = { floor: 3, dayShare: 0.01, bigSite: 1000, weekShare: 0.05
 const DAY = 86_400_000;
 
 export type Row = { lastmod: string | null; listed_at: Date | null };
-export type Plan = { seed: boolean; listed: Map<string, string | undefined>; moves: [string, string][]; adds: [string, string | undefined][]; heldMoves: number; heldAdds: number };
+export type Plan = { seed: boolean; listed: Map<string, string | undefined>; moves: [string, string][]; adds: [string, string | undefined][]; heldMoves: number; heldAdds: number; held: Set<string> };
 
 const ms = (d: string) => Date.parse(d + "T00:00:00Z");
 
 /** Pure: what the sitemap lists and which rows to write, from the stored rows and the wanted (path, day) list in sitemap order. */
 export function planSitemap(rows: Map<string, Row>, wanted: [string, string | undefined][], now: number, demoted: boolean): Plan {
   const listed = new Map<string, string | undefined>(), moves: [string, string][] = [], adds: [string, string | undefined][] = [];
-  if (rows.size === 0) { for (const [p, d] of wanted) { listed.set(p, d); adds.push([p, d]); } return { seed: true, listed, moves, adds, heldMoves: 0, heldAdds: 0 }; }
+  if (rows.size === 0) { for (const [p, d] of wanted) { listed.set(p, d); adds.push([p, d]); } return { seed: true, listed, moves, adds, heldMoves: 0, heldAdds: 0, held: new Set() }; }
   const known = wanted.filter(([p]) => rows.has(p)), fresh = wanted.filter(([p]) => !rows.has(p));
   const N = known.length, cap = (share: number) => Math.max(LIMITS.floor, Math.floor(N * share));
   const shown = known.map(([p]) => rows.get(p)!.lastmod).filter((d): d is string => !!d);
@@ -43,12 +46,13 @@ export function planSitemap(rows: Map<string, Row>, wanted: [string, string | un
   const since = (days: number) => [...rows.values()].filter((r) => r.listed_at && now - r.listed_at.getTime() < days * DAY).length;
   const growRoom = Math.max(0, Math.min(cap(LIMITS.growthShare) - since(LIMITS.scanDays), cap(LIMITS.growthDayShare) - since(1)));
   const take = new Set([...fresh].sort((a, b) => (a[1] ?? "").localeCompare(b[1] ?? "") || a[0].localeCompare(b[0])).slice(0, growRoom).map(([p]) => p));
-  for (const [p, d] of fresh) if (take.has(p)) { listed.set(p, d); adds.push([p, d]); }
-  return { seed: false, listed, moves, adds, heldMoves: want.length - admit.size, heldAdds: fresh.length - take.size };
+  const held = new Set<string>();
+  for (const [p, d] of fresh) if (take.has(p)) { listed.set(p, d); adds.push([p, d]); } else held.add(p);
+  return { seed: false, listed, moves, adds, heldMoves: want.length - admit.size, heldAdds: fresh.length - take.size, held };
 }
 
 /** Applies the budget to the wanted dates, writing what moved or was added; returns path -> shown day for the pages listed, in order. */
-export async function budgetSitemap(wanted: [string, string | undefined][], demoted: boolean): Promise<Map<string, string | undefined>> {
+export async function budgetSitemap(wanted: [string, string | undefined][], demoted: boolean): Promise<{ listed: Map<string, string | undefined>; held: Set<string> }> {
   return transaction(async () => {
     await q(`SELECT pg_advisory_xact_lock(hashtextextended('solveathome-sitemap-dates', 0))`);   // two slots during a blue/green switch
     const rows = new Map((await q<{ path: string; lastmod: string | null; listed_at: Date | null }>(`SELECT path, lastmod, listed_at FROM sitemap_dates`)).map((r) => [r.path, { lastmod: r.lastmod, listed_at: r.listed_at }]));
@@ -60,6 +64,6 @@ export async function budgetSitemap(wanted: [string, string | undefined][], demo
     if (plan.seed) console.log(`sitemap budget: ${plan.adds.length} pages recorded with the dates they show (first run, nothing moved)`);
     else if (plan.moves.length || plan.adds.length || plan.heldMoves || plan.heldAdds)
       console.log(`sitemap budget (#r2534, #r2398): ${plan.moves.length} date(s) moved, ${plan.heldMoves} kept for later; ${plan.adds.length} new page(s) listed, ${plan.heldAdds} not listed yet`);
-    return plan.listed;
+    return { listed: plan.listed, held: plan.held };
   });
 }

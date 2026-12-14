@@ -138,15 +138,35 @@ export async function sitemapSnapshot(): Promise<Map<string, string>> {
 
 // The sitemap and every page's lastmod come from one copy, built from the database and held for ten minutes (served stale while
 // it rebuilds), so the sitemap, a page's Last-Modified and its dateModified always name the same day.
-type SitemapState = { at: number; xml: string; byPath: Map<string, string>; listed: Map<string, string | undefined>; newest?: string };
+type SitemapState = { at: number; xml: string; byPath: Map<string, string>; listed: Map<string, string | undefined>; newest?: string;
+  held: Set<string>; top: Record<string, number> };
 let cached: SitemapState | null = null, building: Promise<SitemapState> | null = null;
 async function buildState(): Promise<SitemapState> {
   // What the rows say now, then the date and growth budget (src/lib/sitemap-budget.ts): a held page keeps the date it shows.
   const wanted = (await sitemapUrls()).slice(0, MAX_URLS).map((u): [string, string | undefined] => [loc(u.loc).slice(BASE().length) || "/", day(u.lastmod)]);
-  const listed = await budgetSitemap(wanted, searchDemoted()), byPath = new Map<string, string>();
+  const { listed, held } = await budgetSitemap(wanted, searchDemoted()), byPath = new Map<string, string>();
   for (const [p, d] of listed) if (d) byPath.set(p, d);
-  return { at: Date.now(), byPath, listed, newest: [...byPath.values()].sort().at(-1),
+  const top: Record<string, number> = {};
+  for (const [p] of wanted) { const m = NUMBERED.exec(p); if (m) top[m[1]] = Math.max(top[m[1]] ?? 0, Number(m[2])); }
+  return { at: Date.now(), byPath, listed, held, top, newest: [...byPath.values()].sort().at(-1),
     xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...listed].map(([p, d]) => `<url><loc>${xmlEsc(BASE() + p)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n` };
+}
+// The growth limit on what may be indexed (mba ask 13056, kinds 9 and 11; #r2398, #r2534, #r3072): a page the sitemap wants but the
+// growth budget has not listed yet is served with X-Robots-Tag "noindex, follow" until it is listed, so it becomes indexable and
+// listed together. A return or research route newer than the last sitemap build (at most ten minutes) is held the same way until
+// the next build gives it room. A record-challenge submission past SUBMISSIONS_INDEXABLE_THROUGH that the sitemap does not list
+// (a trial entry, not a record step) is never indexable: before this, 8,371 trial submissions were indexable outside the sitemap,
+// which no limit counted. The ones up to that id keep exactly what they were served (#r634: no noindex on existing pages of a
+// demoted site); the deploy gate now counts their bytes (scripts/gate-html.mjs). The cutover id is mba-3383-w7's proposal.
+const NUMBERED = /^\/projects\/[^/]+\/(return|research-routes)\/(\d+)$/;
+export const SUBMISSIONS_INDEXABLE_THROUGH = 8396;   // the newest submission on 14 Dec 2026 (MD5 closed; none since 27 Nov)
+export function heldFromIndex(path: string, s: Pick<SitemapState, "listed" | "held" | "top">): boolean {
+  if (s.listed.has(path)) return false;
+  if (s.held.has(path)) return true;
+  const m = NUMBERED.exec(path);
+  if (m) return Number(m[2]) > (s.top[m[1]] ?? Infinity);
+  const sub = /^\/projects\/[^/]+\/submissions\/(\d+)$/.exec(path);
+  return !!sub && Number(sub[1]) > SUBMISSIONS_INDEXABLE_THROUGH;
 }
 export async function sitemapState(): Promise<SitemapState> {
   if (cached && Date.now() - cached.at <= TTL_MS) return cached;
@@ -185,6 +205,7 @@ export async function pageValidators(req: Request, res: Response, next: NextFunc
       const etag = etagOf(body, STRIP);
       res.setHeader("ETag", etag);
       if (lastmod) res.setHeader("Last-Modified", httpDate(lastmod));
+      if (!isMap && state && heldFromIndex(path, state)) res.setHeader("X-Robots-Tag", "noindex, follow");
       // A page and its JSON share one URL, chosen by Accept (a profile fetches location.pathname). With Last-Modified and no
       // Cache-Control, Chrome held the HTML as heuristically fresh and handed it to the page's own JSON fetch, so profiles and
       // the sequences page showed "temporarily unavailable" (10 Nov 2026). Vary keeps the two apart in any cache;
