@@ -8,7 +8,8 @@
 #   3. scripts/change-gate.mjs (change-gate.json) compares its sitemap and a sample of its pages with the live site: sitemap dates
 #      moved, new or dropped URLs and changed page bytes within the rolling budgets. Exit 1 or 2 stops the deploy, live keeps serving;
 #   4. scripts/gate-html.mjs compares the HTML (not the JSON the gate is answered) of sampled pages, the indexable submissions outside
-#      the sitemap included, and refuses the same way.
+#      the sitemap included, and refuses the same way;
+#   5. scripts/restored-urls.mjs counts once-listed pages coming back from 404 into the gate's growth memory (mba ask 13190).
 # Usage: bash scripts/deploy-check.sh <image> [change-gate flags...]   (e.g. --simulate-bulk for the proof that it refuses)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -49,6 +50,22 @@ if [ "$r" = 0 ]; then
     || { echo "gate: the submission list could not be read; the deploy stops"; exit 2; }
   docker run --rm --network "container:$n-pg" -v "$PWD:/w:ro" -v "$PWD/data/gate:/gate" -w /w node:22-alpine \
     node scripts/gate-html.mjs --candidate http://127.0.0.1:8600 --outside /gate/outside.txt
+  r=$?
+fi
+# 5. scripts/restored-urls.mjs (mba ask 13190, #r3115): papers the sitemap once listed and that left it (retracted, or a rejected
+#    proposal whose draft row is gone) keep answering 200; each address going 404/410 -> 200 is counted as growth in the gate's ledger,
+#    and one that answers live may not go 404/410. Left out of --no-record and --simulate-bulk runs, as the gate's own recording is.
+case " $* " in *" --no-record "*|*" --simulate-bulk "*) skip_restored=1 ;; *) skip_restored=0 ;; esac
+if [ "$r" = 0 ] && [ "$skip_restored" = 0 ]; then
+  docker exec "$n-pg" psql -U gate -d gate -tAc "SELECT DISTINCT '/projects/' || p.slug || '/papers/' || x.slug FROM problems p JOIN (
+      SELECT problem_id, paper_slug AS slug FROM returns WHERE paper_slug IS NOT NULL AND paper_exposition IS NULL
+      UNION SELECT problem_id, slug FROM papers WHERE retracted_at IS NOT NULL) x ON x.problem_id = p.id
+    WHERE NOT EXISTS (SELECT 1 FROM papers pa WHERE pa.problem_id = p.id AND pa.slug = x.slug AND pa.retracted_at IS NULL)
+      AND (EXISTS (SELECT 1 FROM sitemap_dates s WHERE s.path = '/projects/' || p.slug || '/papers/' || x.slug)
+        OR EXISTS (SELECT 1 FROM indexnow_pings i WHERE i.url = 'https://solveathome.org/projects/' || p.slug || '/papers/' || x.slug)) ORDER BY 1" > data/gate/left-paths.txt \
+    || { echo "gate: the list of left pages could not be read; the deploy stops"; exit 2; }
+  docker run --rm --network "container:$n-pg" -v "$PWD:/w:ro" -v "$PWD/data/gate:/gate" -w /w node:22-alpine \
+    node scripts/restored-urls.mjs --candidate http://127.0.0.1:8600 --paths /gate/left-paths.txt --ledger /gate/ledger.json
   r=$?
 fi
 [ "$r" = 0 ] || echo "change gate refused (exit $r): the deploy stops, the live slot keeps serving"
