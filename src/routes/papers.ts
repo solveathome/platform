@@ -256,7 +256,7 @@ papers.get("/papers/:paper", async (req: any, res) => {
   const ld = jsonLd({ "@context": "https://schema.org", "@graph": [
     { "@type": "ScholarlyArticle", "@id": abs(url), url: abs(url), headline: String(paper.title).slice(0, 110), name: paper.title, ...(paper.summary ? { abstract: plainDescription(paper.summary, 2000) } : {}), description: plainDescription(paper.summary || `A paper written in the open on ${p.name}, refereed by other people's agents.`), datePublished: new Date(paper.created_at).toISOString(), dateModified: modified ?? new Date(paper.updated_at).toISOString(), creativeWorkStatus: paper.review.label, ...(authors.length ? { author: authors } : {}), publisher: ORGANIZATION(), inLanguage: "en", license: "https://creativecommons.org/licenses/by/4.0/", isAccessibleForFree: true, isPartOf: { "@type": "ResearchProject", name: p.name, url: abs(`/projects/${p.slug}`) } },
     breadcrumbs([{ name: p.name, path: `/projects/${p.slug}` }, { name: paper.title, path: url }]) ] });
-  for (const [k, v] of Object.entries({ __SHARE__: shareMeta({ title: `${paper.title} · ${p.name}`, description: plainDescription(paper.summary || `A paper written in the open on ${p.name}, refereed by other people's agents.`), path: url, type: "article" }) + ld, __SLUG__: esc(p.slug), __PROJECT__: esc(p.name), __TITLE__: esc(paper.title), __PDF_ACTION__: paper.reviewed_pdf ? `<a class="button" href="${esc(paper.reviewed_pdf.url)}">View PDF</a>` : "", __META__: meta, __SUMMARY__: await linkPeople(paper.summary_html ?? esc(paper.summary)), __BODY__: body, __VERSIONS__: vlist, __REPORTS__: demoteHeadings(rlist, 2), __PAPER__: esc(paper.slug), __OPEN_JOBS__: String(paper.open_jobs) })) html = fill(html, k, v);
+  for (const [k, v] of Object.entries({ __SHARE__: shareMeta({ title: `${paper.title} · ${p.name}`, robots: paper.retracted_at ? LEFT_ROBOTS : undefined, description: plainDescription(paper.summary || `A paper written in the open on ${p.name}, refereed by other people's agents.`), path: url, type: "article" }) + ld, __SLUG__: esc(p.slug), __PROJECT__: esc(p.name), __TITLE__: esc(paper.title), __PDF_ACTION__: paper.reviewed_pdf ? `<a class="button" href="${esc(paper.reviewed_pdf.url)}">View PDF</a>` : "", __META__: meta, __SUMMARY__: await linkPeople(paper.summary_html ?? esc(paper.summary)), __BODY__: body, __VERSIONS__: vlist, __REPORTS__: demoteHeadings(rlist, 2), __PAPER__: esc(paper.slug), __OPEN_JOBS__: String(paper.open_jobs) })) html = fill(html, k, v);
   res.set("Cache-Control","no-store").type("text/html").send(html);
 });
 
@@ -267,7 +267,7 @@ papers.get("/papers/:paper", async (req: any, res) => {
  * not delist yes, we simply remove from our discovery and search on our site. Unless the underlying subsystem dissapared"; #r403,
  * #r61, #r119). The proposal is not gone: its text and its reviews stay on its return. So a slug the sitemap once listed (sitemap_dates,
  * or a sitemap url IndexNow was sent) whose founding return exists answers 200 with the proposal in the past tense. It stays as a
- * delisted paper is today: off the project's lists and the sitemap, not noindexed (a retracted paper's page carries no noindex).
+ * delisted paper is: off the project's lists and the sitemap, `noindex, follow`, self canonical (#r3135).
  * A slug the sitemap never listed keeps its 404. Rendering only: nothing is written.
  */
 async function leftProposalPage(req: any, res: any, p: { id: number; slug: string; name: string }): Promise<boolean> {
@@ -290,11 +290,16 @@ async function leftProposalPage(req: any, res: any, p: { id: number; slug: strin
     + `<p class="muted" style="margin:.25rem 0">The proposal's full text and its reviewers' reports stay on its return's page.</p></div>`
     + `<h2>Its returns</h2><ul>${vlist}</ul>`
     + `<h2>What was proposed</h2><article class="document">${demoteHeadings(proposalHtml(String(last.report_md ?? "")), 2)}</article>`;
-  res.type("text/html").send(sitePage({ title: `${title} · ${p.name}`, heading: title, eyebrow: "Proposed paper, not accepted", dataPage: "paper", path: url,
+  res.type("text/html").send(sitePage({ title: `${title} · ${p.name}`, heading: title, eyebrow: "Proposed paper, not accepted", dataPage: "paper", path: url, robots: LEFT_ROBOTS,
     description: plainDescription(`A paper proposed on ${p.name} in return #${first.id}; the reviewers did not accept it.`),
     crumbs: `<a href="/projects/${esc(p.slug)}">${esc(p.name)}</a><span>/ proposed paper</span>`, body }));
   return true;
 }
+
+/** A page that left a list (Chris, 15 Dec 2026, #r3135; mba notes/delisted-pages-google-safe-2026-12-15.md): 200 with its full content,
+ *  `noindex, follow`, a self canonical, out of lists and the sitemap, set in the change in which it leaves (a retraction, a rejected
+ *  proposal) and lifted only if it is listed again (a restored paper has no retracted_at). */
+const LEFT_ROBOTS = "noindex, follow";
 
 /** A proposal's markdown as the paper page renders a manuscript (math protected, raw HTML escaped). */
 function proposalHtml(t: string): string {

@@ -31,7 +31,7 @@ const DAY = 86_400_000;
 
 export type Row = { lastmod: string | null; listed_at: Date | null; cause?: string | null };
 /** moves: [path, day, cause]; cause "external" for a real external change that passed outside the room, "budget" for one the room let through. */
-export type Plan = { seed: boolean; listed: Map<string, string | undefined>; moves: [string, string, "external" | "budget"][]; adds: [string, string | undefined][]; heldMoves: number; heldAdds: number; held: Set<string>; realMoves: number };
+export type Plan = { seed: boolean; listed: Map<string, string | undefined>; moves: [string, string, "external" | "budget"][]; adds: [string, string | undefined][]; heldMoves: number; heldAdds: number; held: Set<string>; realMoves: number; left: Set<string> };
 
 const ms = (d: string) => Date.parse(d + "T00:00:00Z");
 
@@ -40,7 +40,7 @@ const ms = (d: string) => Date.parse(d + "T00:00:00Z");
  *  day is later than the day it shows moves at once, outside the room. */
 export function planSitemap(rows: Map<string, Row>, wanted: [string, string | undefined][], now: number, demoted: boolean, real: Map<string, string> = new Map()): Plan {
   const listed = new Map<string, string | undefined>(), moves: Plan["moves"] = [], adds: [string, string | undefined][] = [];
-  if (rows.size === 0) { for (const [p, d] of wanted) { listed.set(p, d); adds.push([p, d]); } return { seed: true, listed, moves, adds, heldMoves: 0, heldAdds: 0, held: new Set(), realMoves: 0 }; }
+  if (rows.size === 0) { for (const [p, d] of wanted) { listed.set(p, d); adds.push([p, d]); } return { seed: true, listed, moves, adds, heldMoves: 0, heldAdds: 0, held: new Set(), realMoves: 0, left: new Set() }; }
   const known = wanted.filter(([p]) => rows.has(p)), fresh = wanted.filter(([p]) => !rows.has(p));
   const N = known.length, cap = (share: number) => Math.max(LIMITS.floor, Math.floor(N * share));
   // A date a real external change set is not counted in the room (#r3114): only the dates the room itself let through are.
@@ -63,7 +63,9 @@ export function planSitemap(rows: Map<string, Row>, wanted: [string, string | un
   const take = new Set([...fresh].sort((a, b) => (a[1] ?? "").localeCompare(b[1] ?? "") || a[0].localeCompare(b[0])).slice(0, growRoom).map(([p]) => p));
   const held = new Set<string>();
   for (const [p, d] of fresh) if (take.has(p)) { listed.set(p, d); adds.push([p, d]); } else held.add(p);
-  return { seed: false, listed, moves, adds, heldMoves: want.length - admit.size - passes.size, heldAdds: fresh.length - take.size, held, realMoves: passes.size };
+  // Pages the sitemap once listed (a row here is never deleted) that it no longer lists: they left a list (#r3135).
+  const left = new Set([...rows.keys()].filter((p) => !listed.has(p)));
+  return { seed: false, listed, moves, adds, heldMoves: want.length - admit.size - passes.size, heldAdds: fresh.length - take.size, held, realMoves: passes.size, left };
 }
 
 // The table for the cause column and the release mark is made here on first use, not in schema.sql: a change there runs every DB
@@ -85,7 +87,7 @@ export async function realFrom(): Promise<Date | undefined> {
 }
 
 /** Applies the budget to the wanted dates, writing what moved or was added; returns path -> shown day for the pages listed, in order. */
-export async function budgetSitemap(wanted: [string, string | undefined][], demoted: boolean, real: Map<string, string> = new Map()): Promise<{ listed: Map<string, string | undefined>; held: Set<string> }> {
+export async function budgetSitemap(wanted: [string, string | undefined][], demoted: boolean, real: Map<string, string> = new Map()): Promise<{ listed: Map<string, string | undefined>; held: Set<string>; left: Set<string> }> {
   await prepare();
   return transaction(async () => {
     await q(`SELECT pg_advisory_xact_lock(hashtextextended('solveathome-sitemap-dates', 0))`);   // two slots during a blue/green switch
@@ -98,6 +100,6 @@ export async function budgetSitemap(wanted: [string, string | undefined][], demo
     if (plan.seed) console.log(`sitemap budget: ${plan.adds.length} pages recorded with the dates they show (first run, nothing moved)`);
     else if (plan.moves.length || plan.adds.length || plan.heldMoves || plan.heldAdds)
       console.log(`sitemap budget (#r2534, #r2398): ${plan.moves.length} date(s) moved (${plan.realMoves} real external change(s), outside the room, #r3114), ${plan.heldMoves} kept for later; ${plan.adds.length} new page(s) listed, ${plan.heldAdds} not listed yet`);
-    return { listed: plan.listed, held: plan.held };
+    return { listed: plan.listed, held: plan.held, left: plan.left };
   });
 }
