@@ -15,7 +15,7 @@ import { readPublication, publishedDocument } from "../lib/document-publication.
 import { BASE, readerDoc } from "../lib/seo.js";
 import { unlistedSlugs } from "../lib/projects.js";
 import { indexNowKey, searchDemoted } from "../lib/indexnow.js";
-import { budgetSitemap } from "../lib/sitemap-budget.js";
+import { budgetSitemap, realFrom } from "../lib/sitemap-budget.js";
 import { createHash } from "node:crypto";
 import { challengeConfig, trackView } from "../lib/challenges.js";
 import { projectDir } from "../lib/projects.js";
@@ -58,7 +58,16 @@ seo.get("/:file.txt", (req, res, next) => {
   res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(indexNowKey());
 });
 
-type Url = { loc: string; lastmod?: string | Date | null };
+// real: the time of the page's newest real external fact (#r3114, mba ask 13188), on the record pages only. What counts, by page:
+//  - a return: a decision row (return_decisions: triage, trusted or advisory votes, a verifier, a reopen, a duplicate fold; every row
+//    names a status, and in the 30 days to 15 Dec every one changed it) or a reviewer's verdict (reviews.verdict, shown on the page);
+//  - a research route: a route event (research_events: an outcome a volunteer's return recorded, or the record of a dependency or a
+//    capability), which is how the route's state moves;
+//  - a paper: a new version (a return), a referee report (reviews) or a decision on a version (which moves its status and manuscript);
+//  - a record-challenge track: a new verified record (its date is the record's own); a submission page: never moves.
+// Not real, still inside the room: the hubs that list these (home, project, board, routes and docs indexes, trust, profiles), a
+// route's or paper's prose (content_at alone), the documents, the plain-language page, the policies, the dumps, any template.
+type Url = { loc: string; lastmod?: string | Date | null; real?: string | Date | null };
 const xmlEsc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c]!));
 const loc = (path: string) => BASE() + path.split("/").map((seg) => seg.startsWith("@") ? "@" + encodeURIComponent(seg.slice(1)) : encodeURIComponent(seg)).join("/");
 const day = (d: string | Date | null | undefined) => { if (!d) return undefined; const t = new Date(d); return Number.isNaN(t.getTime()) ? undefined : t.toISOString().slice(0, 10); };
@@ -95,12 +104,15 @@ export async function sitemapUrls(): Promise<Url[]> {
     if (readUnderstanding(p.slug)) { const d = projectDir(p.slug); urls.push({ loc: `${P}/understanding`, lastmod: d ? understandingDay(p.slug, join(d, "understanding.md")) : undefined }); }
     // A paper page also lists its versions (returns) and referee reports, a route page its investigation history: a new one is
     // new text on the page even when the paper or route itself stays as it was (mba ask 7118), so the newest of them counts too.
-    for (const x of await q(`SELECT pa.slug, GREATEST(pa.content_at,
-        (SELECT max(r.created_at) FROM returns r WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL),
-        (SELECT max(rv.created_at) FROM reviews rv JOIN returns r ON r.id = rv.return_id WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL)) AS lastmod
-        FROM papers pa WHERE pa.problem_id = $1 AND pa.retracted_at IS NULL ORDER BY pa.id`, [p.id])) urls.push({ loc: `${P}/papers/${x.slug}`, lastmod: x.lastmod });
-    for (const x of await q(`SELECT rr.id, GREATEST(rr.content_at, (SELECT max(e.created_at) FROM research_events e WHERE e.route_id = rr.id)) AS lastmod
-        FROM research_routes rr WHERE rr.problem_id = $1 ORDER BY rr.id`, [p.id])) { urls.push({ loc: `${P}/research-routes/${x.id}`, lastmod: x.lastmod }); routesIndex.lastmod = newest(routesIndex.lastmod, x.lastmod); }
+    // A decision on a version changes the status the paper page shows for it, so it dates the page too (mba ask 13188).
+    for (const x of await q(`SELECT pa.slug, GREATEST(pa.content_at, f.v, f.rv, f.d) AS lastmod, GREATEST(f.v, f.rv, f.d) AS real FROM papers pa CROSS JOIN LATERAL (SELECT
+        (SELECT max(r.created_at) FROM returns r WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL) AS v,
+        (SELECT max(rv.created_at) FROM reviews rv JOIN returns r ON r.id = rv.return_id WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL) AS rv,
+        (SELECT max(d.decided_at) FROM return_decisions d JOIN returns r ON r.id = d.return_id WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL) AS d) f
+        WHERE pa.problem_id = $1 AND pa.retracted_at IS NULL ORDER BY pa.id`, [p.id])) urls.push({ loc: `${P}/papers/${x.slug}`, lastmod: x.lastmod, real: x.real });
+    for (const x of await q(`SELECT rr.id, GREATEST(rr.content_at, e.at) AS lastmod, e.at AS real FROM research_routes rr
+        CROSS JOIN LATERAL (SELECT max(e.created_at) AS at FROM research_events e WHERE e.route_id = rr.id) e
+        WHERE rr.problem_id = $1 ORDER BY rr.id`, [p.id])) { urls.push({ loc: `${P}/research-routes/${x.id}`, lastmod: x.lastmod, real: x.real }); routesIndex.lastmod = newest(routesIndex.lastmod, x.lastmod); }
     const root = join(REPOS, p.slug), publication = readPublication(root);
     // A document's date is the Modified date its page shows (src/routes/docs.ts): the served text (an accepted revision in the overlay, else the mirror) looked up in its record.
     const records = publication ? await documentRecords(Number(p.id)) : new Map();
@@ -114,14 +126,17 @@ export async function sitemapUrls(): Promise<Url[]> {
     }
     // The /docs index of a project without a mirror is served from the project's own folder (docsRoot): its edition's date.
     if (!docsIndex.lastmod) docsIndex.lastmod = day((publication ?? readPublication(docsRoot(p.slug)))?.generated_at);
-    for (const x of await q(`SELECT r.id, GREATEST(r.created_at, (SELECT max(d.decided_at) FROM return_decisions d WHERE d.return_id = r.id)) AS lastmod FROM returns r WHERE r.problem_id = $1 ORDER BY r.id`, [p.id])) urls.push({ loc: `${P}/return/${x.id}`, lastmod: x.lastmod });
+    // A return's page shows its decisions and its reviewers' verdicts, so a new verdict is new text: it dates the page too (mba ask 13188).
+    for (const x of await q(`SELECT r.id, GREATEST(r.created_at, f.d, f.v) AS lastmod, GREATEST(f.d, f.v) AS real FROM returns r CROSS JOIN LATERAL (SELECT
+        (SELECT max(d.decided_at) FROM return_decisions d WHERE d.return_id = r.id) AS d, (SELECT max(v.created_at) FROM reviews v WHERE v.return_id = r.id) AS v) f
+        WHERE r.problem_id = $1 ORDER BY r.id`, [p.id])) urls.push({ loc: `${P}/return/${x.id}`, lastmod: x.lastmod, real: x.real });
     // A record challenge's track pages and the submissions that moved its record (Oct 23 2026, #sah-bing-indexing-look-20261023: Bing
     // had found /tracks/self-match only by a link and left it unindexed). The thousands of other submissions are trial entries and stay out.
     const cfg = challengeConfig(p.slug);
     if (cfg) for (const t of cfg.tracks) {
       const v = await trackView(Number(p.id), t);
-      urls.push({ loc: `${P}/tracks/${t.lane}`, lastmod: v.best?.received_at });
-      for (const st of v.steps) urls.push({ loc: `${P}/submissions/${st.submission_id}`, lastmod: st.received_at });
+      urls.push({ loc: `${P}/tracks/${t.lane}`, lastmod: v.best?.received_at, real: v.best?.received_at });
+      for (const st of v.steps) urls.push({ loc: `${P}/submissions/${st.submission_id}`, lastmod: st.received_at, real: st.received_at });
     }
   }
   // People with work on the record; a handle with none is served with noindex, so it is not listed.
@@ -149,7 +164,10 @@ async function buildState(): Promise<SitemapState> {
   const urls = (await sitemapUrls()).slice(0, MAX_URLS), version = new Map<string, string>();
   const wanted = urls.map((u): [string, string | undefined] => [loc(u.loc).slice(BASE().length) || "/", day(u.lastmod)]);
   urls.forEach((u, i) => { const t = u.lastmod ? new Date(u.lastmod) : null; if (t && !Number.isNaN(t.getTime())) version.set(wanted[i][0], t.toISOString()); });
-  const { listed, held } = await budgetSitemap(wanted, searchDemoted()), byPath = new Map<string, string>(), waiting = new Set<string>();
+  // A real external fact recorded since the release mark (src/lib/sitemap-budget.ts realFrom) moves its page's date at once (#r3114).
+  const from = await realFrom(), real = new Map<string, string>();
+  urls.forEach((u, i) => { const t = u.real ? new Date(u.real) : null; if (t && !Number.isNaN(t.getTime()) && (!from || t >= from)) real.set(wanted[i][0], t.toISOString().slice(0, 10)); });
+  const { listed, held } = await budgetSitemap(wanted, searchDemoted(), real), byPath = new Map<string, string>(), waiting = new Set<string>();
   for (const [p, d] of listed) if (d) byPath.set(p, d);
   for (const [p, d] of wanted) { const s = byPath.get(p); if (d && s && d > s) waiting.add(p); }
   const top: Record<string, number> = {};

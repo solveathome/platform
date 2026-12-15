@@ -19,6 +19,10 @@
  * show the record as it is; only what search engines and anonymous readers see waits. Not covered: the profiles (/@handle), whose
  * content is fetched as JSON by the page's script, and the project dashboards' live panels (also fetched); their HTML shells are kept.
  * A template change inside the kept parts reaches each page with its next date move (rolled in at the budget's pace, #r3072).
+ * A real external change (a decision, a reviewer's verdict, a route event, a paper's version or report, a new record; #r3114, mba ask
+ * 13188) never waits here: the sitemap build moves its page's date at once, outside the budget (src/lib/sitemap-budget.ts), so the
+ * page is no longer "waiting" and is rendered fresh and kept with its new date by the next build (at most the sitemap's ten minutes).
+ * The page is one render: a template or prose change waiting on the same page goes out with it (the code cannot split them).
  */
 import { deflateSync, inflateSync } from "node:zlib";
 import type { Request } from "express";
