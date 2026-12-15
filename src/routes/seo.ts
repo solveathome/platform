@@ -157,7 +157,7 @@ export async function sitemapSnapshot(): Promise<Map<string, string>> {
 // version: a listed page's content version (the exact time of its newest change, as this build read it); waiting: listed pages whose
 // wanted day is later than the day shown (the budget holds their date), so their kept text waits too (src/lib/kept-pages.ts).
 type SitemapState = { at: number; xml: string; byPath: Map<string, string>; listed: Map<string, string | undefined>; newest?: string;
-  held: Set<string>; top: Record<string, number>; version: Map<string, string>; waiting: Set<string> };
+  held: Set<string>; left: Set<string>; top: Record<string, number>; version: Map<string, string>; waiting: Set<string> };
 let cached: SitemapState | null = null, building: Promise<SitemapState> | null = null;
 async function buildState(): Promise<SitemapState> {
   // What the rows say now, then the date and growth budget (src/lib/sitemap-budget.ts): a held page keeps the date it shows.
@@ -167,12 +167,12 @@ async function buildState(): Promise<SitemapState> {
   // A real external fact recorded since the release mark (src/lib/sitemap-budget.ts realFrom) moves its page's date at once (#r3114).
   const from = await realFrom(), real = new Map<string, string>();
   urls.forEach((u, i) => { const t = u.real ? new Date(u.real) : null; if (t && !Number.isNaN(t.getTime()) && (!from || t >= from)) real.set(wanted[i][0], t.toISOString().slice(0, 10)); });
-  const { listed, held } = await budgetSitemap(wanted, searchDemoted(), real), byPath = new Map<string, string>(), waiting = new Set<string>();
+  const { listed, held, left } = await budgetSitemap(wanted, searchDemoted(), real), byPath = new Map<string, string>(), waiting = new Set<string>();
   for (const [p, d] of listed) if (d) byPath.set(p, d);
   for (const [p, d] of wanted) { const s = byPath.get(p); if (d && s && d > s) waiting.add(p); }
   const top: Record<string, number> = {};
   for (const [p] of wanted) { const m = NUMBERED.exec(p); if (m) top[m[1]] = Math.max(top[m[1]] ?? 0, Number(m[2])); }
-  return { at: Date.now(), byPath, listed, held, top, version, waiting, newest: [...byPath.values()].sort().at(-1),
+  return { at: Date.now(), byPath, listed, held, left, top, version, waiting, newest: [...byPath.values()].sort().at(-1),
     xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...listed].map(([p, d]) => `<url><loc>${xmlEsc(BASE() + p)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n` };
 }
 // The growth limit on what may be indexed (mba ask 13056, kinds 9 and 11; #r2398, #r2534, #r3072): a page the sitemap wants but the
@@ -259,7 +259,9 @@ export async function pageValidators(req: Request, res: Response, next: NextFunc
       const etag = etagOf(body, STRIP);
       res.setHeader("ETag", etag);
       if (lastmod) res.setHeader("Last-Modified", httpDate(lastmod));
-      if (!isMap && state && heldFromIndex(path, state)) res.setHeader("X-Robots-Tag", "noindex, follow");
+      // A page the sitemap once listed and no longer lists left a list (Chris, 15 Dec 2026, #r3135): it keeps its 200 and full content
+      // with noindex, follow from the build in which it leaves, and loses it only when it is listed again (mba ask 13188).
+      if (!isMap && state && (heldFromIndex(path, state) || state.left.has(canonicalPath(path)))) res.setHeader("X-Robots-Tag", "noindex, follow");
       // A page and its JSON share one URL, chosen by Accept (a profile fetches location.pathname). With Last-Modified and no
       // Cache-Control, Chrome held the HTML as heuristically fresh and handed it to the page's own JSON fetch, so profiles and
       // the sequences page showed "temporarily unavailable" (10 Nov 2026). Vary keeps the two apart in any cache;
