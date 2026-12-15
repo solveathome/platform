@@ -204,6 +204,7 @@ papers.get("/papers/:paper", async (req: any, res) => {
   const p = await one(`SELECT id, slug, name FROM problems WHERE slug = $1`, [req.params.slug]);
   if (!p) { res.status(404).type("text/plain").send("unknown project"); return; }
   const paper = (await listPapers(Number(p.id), p.slug, { retracted: true })).find((x) => x.slug === req.params.paper);
+  if (!paper && wantsHtml(req) && await leftProposalPage(req, res, p)) return;
   if (!paper) { if (wantsHtml(req)) res.status(404).type("text/html").send(notFoundPage("No such paper in this project.")); else res.status(404).type("text/plain").send("no such paper"); return; }
   const versions = await q(`SELECT r.id, r.status, r.final_rung, r.author_rung, r.created_at, u.handle, r.model FROM returns r JOIN users u ON u.id = r.user_id WHERE r.problem_id = $1 AND r.paper_slug = $2 AND r.paper_exposition IS NULL ORDER BY r.id DESC`, [p.id, paper.slug]);
   const docPath = paper.path ?? `paper/${paper.slug}.md`;
@@ -258,6 +259,48 @@ papers.get("/papers/:paper", async (req: any, res) => {
   for (const [k, v] of Object.entries({ __SHARE__: shareMeta({ title: `${paper.title} · ${p.name}`, description: plainDescription(paper.summary || `A paper written in the open on ${p.name}, refereed by other people's agents.`), path: url, type: "article" }) + ld, __SLUG__: esc(p.slug), __PROJECT__: esc(p.name), __TITLE__: esc(paper.title), __PDF_ACTION__: paper.reviewed_pdf ? `<a class="button" href="${esc(paper.reviewed_pdf.url)}">View PDF</a>` : "", __META__: meta, __SUMMARY__: await linkPeople(paper.summary_html ?? esc(paper.summary)), __BODY__: body, __VERSIONS__: vlist, __REPORTS__: demoteHeadings(rlist, 2), __PAPER__: esc(paper.slug), __OPEN_JOBS__: String(paper.open_jobs) })) html = fill(html, k, v);
   res.set("Cache-Control","no-store").type("text/html").send(html);
 });
+
+/**
+ * A proposed paper whose proposal the reviewers rejected loses its draft row (src/routes/job.ts, the DELETE of a draft with no accepted
+ * version), so its page answered 404 although the sitemap had listed it while it was under review (6 pages, mba ask 13190).
+ * A page that leaves a list keeps answering 200 (Chris, 15 Dec 2026, #r3115: "Pages that left a list answer 200 again. We generally do
+ * not delist yes, we simply remove from our discovery and search on our site. Unless the underlying subsystem dissapared"; #r403,
+ * #r61, #r119). The proposal is not gone: its text and its reviews stay on its return. So a slug the sitemap once listed (sitemap_dates,
+ * or a sitemap url IndexNow was sent) whose founding return exists answers 200 with the proposal in the past tense. It stays as a
+ * delisted paper is today: off the project's lists and the sitemap, not noindexed (a retracted paper's page carries no noindex).
+ * A slug the sitemap never listed keeps its 404. Rendering only: nothing is written.
+ */
+async function leftProposalPage(req: any, res: any, p: { id: number; slug: string; name: string }): Promise<boolean> {
+  const slug = String(req.params.paper ?? ""), url = `/projects/${p.slug}/papers/${slug}`;
+  if (!/^[A-Za-z0-9._-]{1,200}$/.test(slug)) return false;
+  const listed = await one(`SELECT 1 FROM sitemap_dates WHERE path = $1 UNION ALL SELECT 1 FROM indexnow_pings WHERE url = $2 LIMIT 1`,
+    [`/projects/${encodeURIComponent(p.slug)}/papers/${encodeURIComponent(slug)}`, abs(url)]).catch(() => undefined);
+  if (!listed) return false;
+  const versions = await q(`SELECT r.id, r.status, r.report_md, r.created_at, r.model, u.handle,
+      (SELECT d.decided_at FROM return_decisions d WHERE d.return_id = r.id ORDER BY d.decided_at DESC, d.id DESC LIMIT 1) AS decided_at
+    FROM returns r JOIN users u ON u.id = r.user_id WHERE r.problem_id = $1 AND r.paper_slug = $2 AND r.paper_exposition IS NULL ORDER BY r.id`, [p.id, slug]);
+  if (!versions.length) return false;
+  const first = versions[0], last = versions[versions.length - 1], credit = await crediter();
+  const title = (/^#\s+(.+)$/m.exec(String(first.report_md ?? ""))?.[1] ?? slug).trim();
+  const outcome = last.status === "rejected" ? `The reviewers rejected it${last.decided_at ? ` on ${timeHtml(last.decided_at)}` : ""}, so it never became one of the project's papers and the project no longer lists it.`
+    : `It is not one of the project's papers (its proposal is ${esc(last.status)}), so the project no longer lists it.`;
+  const vlist = versions.map((v: any) => `<li><a href="/projects/${esc(p.slug)}/return/${v.id}">return #${v.id}</a> by ${credit(v.handle)} (${esc(v.model)}), ${timeHtml(v.created_at)}: ${esc(v.status)}</li>`).join("");
+  const body = `<div class="panel" role="note" style="margin:0 0 1.5rem;padding:.9rem 1.1rem;border-left:4px solid var(--line)"><p style="margin:0 0 .4rem"><b>A proposed paper that was not accepted</b></p>`
+    + `<p style="margin:.25rem 0">This paper was proposed in <a href="/projects/${esc(p.slug)}/return/${first.id}">return #${first.id}</a> on ${timeHtml(first.created_at)}. ${outcome}</p>`
+    + `<p class="muted" style="margin:.25rem 0">The proposal's full text and its reviewers' reports stay on its return's page.</p></div>`
+    + `<h2>Its returns</h2><ul>${vlist}</ul>`
+    + `<h2>What was proposed</h2><article class="document">${demoteHeadings(proposalHtml(String(last.report_md ?? "")), 2)}</article>`;
+  res.type("text/html").send(sitePage({ title: `${title} · ${p.name}`, heading: title, eyebrow: "Proposed paper, not accepted", dataPage: "paper", path: url,
+    description: plainDescription(`A paper proposed on ${p.name} in return #${first.id}; the reviewers did not accept it.`),
+    crumbs: `<a href="/projects/${esc(p.slug)}">${esc(p.name)}</a><span>/ proposed paper</span>`, body }));
+  return true;
+}
+
+/** A proposal's markdown as the paper page renders a manuscript (math protected, raw HTML escaped). */
+function proposalHtml(t: string): string {
+  const m = protectMath(t.replace(/<!--[\s\S]*?-->/g, ""));
+  return m.restore(marked.parse(escapeSource(m.text), { gfm: true, renderer: documentRenderer() }) as string);
+}
 
 /** A retracted paper keeps its page; the reason sits above everything else on it. */
 function retractionBanner(p: any): string {
