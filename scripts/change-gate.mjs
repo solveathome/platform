@@ -174,7 +174,21 @@ if (cfg.demoted && removed.length + prevRemoved > cfg.floor) refusals.push(`${re
 
 // Page bytes: pages whose date did not move must not change.
 let bytesNote = "bytes: off", bytePages = 0;
-const strip = (h) => cfg.ignore.reduce((s, re) => s.replace(new RegExp(re, "g"), ""), h);
+// Page code is not a page change (Chris, 17 Dec, #r3253: "make sure we don't block byte changes anywhere in our catalogue"):
+// what Google counts is the page's text, links, structured data, title and meta, and dates. Scripts (but not JSON-LD),
+// style blocks, inline style attributes, stylesheet and preload links, comments, and nonce/integrity values are cut from
+// both sides before the compare, so a swapped ad or bar block, a hashed asset name or a build id passes and is not counted
+// in the week's budget. A page whose only difference is there is reported as "only in page code". cfg.pageCode "count"
+// restores the old compare (nothing in the catalogue sets it).
+const codeless = (h) => cfg.pageCode === "count" ? h : h
+  .replace(/<!--(?!\s*\[if)[\s\S]*?-->/g, "")
+  .replace(/<script\b(?![^>]*\btype=["']?application\/ld\+json)[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+  .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "")
+  .replace(/<link\b[^>]*\brel=["']?(?:stylesheet|preload|modulepreload|prefetch|preconnect|dns-prefetch)\b[^>]*>/gi, "")
+  .replace(/\s(?:style|nonce|integrity)=(?:"[^"]*"|'[^']*')/gi, "")
+  .replace(/\s+/g, " ");
+const strip = (h) => codeless(cfg.ignore.reduce((s, re) => s.replace(new RegExp(re, "g"), ""), h));
+const raw = (h) => cfg.ignore.reduce((s, re) => s.replace(new RegExp(re, "g"), ""), h);
 const movedSet = new Set(moved);
 const steady = [...cand.keys()].filter((u) => live.has(u) && !movedSet.has(u));
 const pageOf = (u) => { const p = decodeURIComponent(new URL(u).pathname); return p.endsWith("/") ? p + "index.html" : /\.[a-z0-9]+$/i.test(p) ? p : p + ".html"; };
@@ -245,7 +259,7 @@ if (cfg.bytes !== "off" && steady.length) {
     return [a, b];
   }
   const sliceSame = (u, a, b) => { const [x, y] = sliceNorm(u, a, b); return x === y; };
-  const menuOnly = [];
+  const menuOnly = [], codeOnly = [];
   let read = 0;
   for (const u of pool) {
     let a, b;
@@ -256,7 +270,7 @@ if (cfg.bytes !== "off" && steady.length) {
     read++;
     const st = strata && strata.find((x) => x.t === (typeOf.get(u) || "?"));
     if (st) st.read = (st.read || 0) + 1;
-    if (strip(a) === strip(b)) continue;
+    if (strip(a) === strip(b)) { if (raw(a) !== raw(b)) codeOnly.push(u); continue; }
     if (noHref(strip(a)) === noHref(strip(b))) { hrefOnly.push(u); if (cfg.hreflangOnly === "exempt") continue; }
     else if (slices.length && cfg.hreflangOnly === "exempt" && sliceSame(u, noHref(strip(a)), noHref(strip(b)))) { menuOnly.push(u); continue; }
     changed.push(u);
@@ -269,7 +283,7 @@ if (cfg.bytes !== "off" && steady.length) {
   }
   if (!read) refusals.push("bytes: no page could be compared");
   const share = read ? changed.length / read : 0;
-  bytesNote = `bytes: ${changed.length} of ${read} ${mode === "prev-root" ? "pages" : "sampled pages"} with an unmoved date differ (${hrefOnly.length} only in twin links, ${cfg.hreflangOnly === "exempt" ? "exempt" : "counted"}${slices.length ? `; ${menuOnly.length} only in the new language slice's navigation, exempt` : ""})`;
+  bytesNote = `bytes: ${changed.length} of ${read} ${mode === "prev-root" ? "pages" : "sampled pages"} with an unmoved date differ (${codeOnly.length} only in page code: scripts, styles, build ids, not counted (#r3253); ${hrefOnly.length} only in twin links, ${cfg.hreflangOnly === "exempt" ? "exempt" : "counted"}${slices.length ? `; ${menuOnly.length} only in the new language slice's navigation, exempt` : ""})`;
   // Per page type: each type's sampled share of changed pages, times its steady pages, is the estimate of pages changed;
   // any changed sampled page counts (no free page), and the estimate must fit the byte share of the basis.
   const est = strata ? Math.round(strata.reduce((a, x) => a + (x.read ? ((x.changed || 0) / x.read) * x.list.length : 0), 0)) : null;
