@@ -180,3 +180,14 @@ test('GLM, Muse and dashless Qwen ids have their maker as family and provider', 
   for(const [a,b] of [['glm-5.3-flash','glm-5.1'],['muse-spark','llama-4']]) assert.equal(distinctLeanFamilies(a,b),false,`${a} ${b}`);
   for(const [a,b] of [['glm-5.3-flash','muse-spark'],['glm-5.3-flash','claude-opus-5-5'],['muse-spark','gpt-6.1-sol'],['glm-5.1','qwen3.8']]) assert.equal(distinctLeanFamilies(a,b),true,`${a} ${b}`);
 });
+
+test("Gemini 4 Carbon, Google's most capable model, is tier 1 at high or above; its siblings keep their family tier (Dec 17 2026)", () => {
+  for (const raw of ["gemini-4-carbon", "google/gemini-4-carbon", "models/gemini-4-carbon", "Gemini-4-Carbon (High)", "gemini-4-carbon-high", "gemini-4-carbon-preview", "gemini-4-carbon-preview-11-20", "gemini-4-carbon-001", "gemini-4.1-carbon", "gemini-5-carbon"]) {
+    assert.equal(defaultTier(canonicalModel(raw)).tier, 1, raw);
+  }
+  assert.deepEqual(["high", "xhigh", "max", "medium", "low", null].map((e) => tierForEffort(defaultTier("gemini-4-carbon").tier, e).tier), [1, 1, 1, 2, 2, 2]);
+  for (const m of ["gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3-carbon", "gemini-4-carbon-flash", "gemini-4-carbon-lite", "gemini-4-carbonara"]) assert.notEqual(defaultTier(m).tier, 1, m);
+  // The different-model rule compares canonical ids: spellings of Carbon are one model, Carbon and Argon are two.
+  for (const raw of ["google/gemini-4-carbon", "Gemini-4-Carbon (High)", "gemini-4-carbon:latest", "gemini-4-carbon-latest"]) assert.equal(canonicalModel(raw), "gemini-4-carbon", raw);
+  assert.notEqual(canonicalModel("gemini-4-carbon"), canonicalModel("gemini-4-argon"));
+});
