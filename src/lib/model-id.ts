@@ -90,6 +90,11 @@ export function defaultTier(m: string): { tier: number; rule: string } {
   const opus = /^claude-opus-(\d+)(?:[.-](\d+))?(?:-(?:high|xhigh|max))?$/.exec(m);
   if (sol && (Number(sol[1]) > 6 || Number(sol[1]) === 6 && Number(sol[2] ?? 0) >= 1)) return { tier: 1, rule: 'frontier Sol version (6.1+)' };
   if (opus && (Number(opus[1]) > 5 || Number(opus[1]) === 5 && Number(opus[2] ?? 0) >= 5)) return { tier: 1, rule: 'frontier Opus version (5.5+)' };
+  // Gemini 4 Carbon is Google's most capable model (Chris, Dec 17 2026: the latest frontier models of Anthropic, Google and OpenAI all count as
+  // top tier; Google's model page calls Carbon "our most capable reasoning model"). Before this it fell to "unknown family", tier 3.
+  // Matched by version like Opus and Sol: Carbon 4 and later, with Google's "-preview", "-preview-MM-DD" and "-NNN" snapshot suffixes.
+  const carbon = /^gemini-(\d+)(?:[.-]\d+)?-carbon(?:-preview(?:-\d{2}-\d{2})?|-\d{3})?(?:-(?:high|xhigh|max))?$/.exec(m);
+  if (carbon && Number(carbon[1]) >= 4) return { tier: 1, rule: 'frontier Gemini Carbon version (4+)' };
   for (const [re, tier, rule] of FAMILY_TIERS) if (re.test(m)) return { tier, rule };
   return { tier: 3, rule: "unknown family" };
 }
