@@ -74,8 +74,6 @@ const FAMILY_TIERS: Array<[RegExp, number, string]> = [
   // "flash" stopped meaning small (Chris, Sep 11 2026): DeepSeek V4.1 Flash is DeepSeek's flagship and Gemini 3.5+ Flash outscores Gemini Pro. Mid tier, like their siblings.
   [/^deepseek-v(4|[5-9])[^-]*-flash(-|$)|^gemini-(3[.-][5-9]|[4-9])[^-]*-flash(-|$)/, 3, "flagship flash family"],
   [/(^|-)flash(-|$)/, 4, "small family"],
-  [/^(?:claude-)?(?:fable|mythos)(?:-\d+)*(?:-(?:high|xhigh|max))?$/, 1, "frontier anthropic family"],
-  [/^(?:gpt-\d+(?:[.-]\d+)?-)?astra(?:-(?:pro|high|xhigh|max))?$/, 1, "frontier openai family"],
   [/opus/, 2, "opus family"],
   [/^gpt-5|sonnet|^o\d|gemini.*(pro|ultra)|deepseek-r|grok/, 3, "mid family"],
 ];
@@ -86,17 +84,53 @@ export function defaultTier(m: string): { tier: number; rule: string } {
   if (/(^|-)(haiku|mini|nano|lite|small|tiny|flash)(-|$)/.test(m)) {
     for (const [re, tier, rule] of FAMILY_TIERS.slice(0,3)) if (re.test(m)) return { tier, rule };
   }
-  const sol = /^gpt-(\d+)(?:[.-](\d+))?-sol(?:-(?:high|xhigh|max))?$/.exec(m);
-  const opus = /^claude-opus-(\d+)(?:[.-](\d+))?(?:-(?:high|xhigh|max))?$/.exec(m);
-  if (sol && (Number(sol[1]) > 6 || Number(sol[1]) === 6 && Number(sol[2] ?? 0) >= 1)) return { tier: 1, rule: 'frontier Sol version (6.1+)' };
-  if (opus && (Number(opus[1]) > 5 || Number(opus[1]) === 5 && Number(opus[2] ?? 0) >= 5)) return { tier: 1, rule: 'frontier Opus version (5.5+)' };
-  // Gemini 4 Carbon is Google's most capable model (Chris, Dec 17 2026: the latest frontier models of Anthropic, Google and OpenAI all count as
-  // top tier; Google's model page calls Carbon "our most capable reasoning model"). Before this it fell to "unknown family", tier 3.
-  // Matched by version like Opus and Sol: Carbon 4 and later, with Google's "-preview", "-preview-MM-DD" and "-NNN" snapshot suffixes.
-  const carbon = /^gemini-(\d+)(?:[.-]\d+)?-carbon(?:-preview(?:-\d{2}-\d{2})?|-\d{3})?(?:-(?:high|xhigh|max))?$/.exec(m);
-  if (carbon && Number(carbon[1]) >= 4) return { tier: 1, rule: 'frontier Gemini Carbon version (4+)' };
+  const top = topFamily(m);
+  if (top) return { tier: 1, rule: `top family: ${top.label}${top.since ? '+' : ''}` };
   for (const [re, tier, rule] of FAMILY_TIERS) if (re.test(m)) return { tier, rule };
   return { tier: 3, rule: "unknown family" };
+}
+
+/**
+ * Each provider's top model families, one row per family (Chris, Dec 17 2026: the latest frontier models of Anthropic, Google and
+ * OpenAI all count as top tier; then "Go: one table of each provider's top model family", so a new top family is a data line, not a code rule).
+ * A row matches the canonical id with its effort marker already removed. Tier 1 still needs high, xhigh or max thinking: tierForEffort.
+ * - ids: id shapes. {v} is a version ("5", "6.1", "5-5"); a shape without {v} is the bare family name.
+ * - since: the lowest version that counts, compared number by number (Opus 5.5 is tier 1, 5 is not; 5.10 is newer than 5.5). null: every version.
+ *   A newer version of a listed family (Carbon 5, Sol 7, Opus 6) is tier 1 with no change here.
+ * - suffixes: variant endings that keep the tier. {nn} is two digits, {nnn} three (Google's "-preview-05-20" and "-001" snapshots).
+ * - label: how the docs and the orientation page name the family.
+ * A size marker (mini, flash, haiku …) is checked before this table, so a small sibling of a top family never inherits tier 1.
+ * docs/model-tiers.md lists every row; tests/model-id.test.mjs walks every row and fails when the doc misses one.
+ */
+export type TopFamily = { provider: string; family: string; label: string; ids: string[]; since: string | null; suffixes: string[]; example: string; below?: string };
+export const TOP_FAMILIES: readonly TopFamily[] = [
+  { provider: "anthropic", family: "fable",  label: "Claude Fable",    ids: ["claude-fable-{v}", "claude-fable", "fable-{v}", "fable"],   since: null,  suffixes: [],                                  example: "claude-fable-5-2" },
+  { provider: "anthropic", family: "mythos", label: "Claude Mythos",   ids: ["claude-mythos-{v}", "claude-mythos", "mythos-{v}", "mythos"], since: null, suffixes: [],                                  example: "claude-mythos" },
+  { provider: "anthropic", family: "opus",   label: "Claude Opus 5.5", ids: ["claude-opus-{v}"],                                           since: "5.5", suffixes: [],                                  example: "claude-opus-5-5",  below: "claude-opus-5" },
+  { provider: "openai",    family: "astra",  label: "GPT-6 Astra",     ids: ["gpt-{v}-astra", "astra"],                                    since: null,  suffixes: ["pro"],                             example: "gpt-6.3-astra" },
+  { provider: "openai",    family: "sol",    label: "GPT-6.1 Sol",     ids: ["gpt-{v}-sol"],                                               since: "6.1", suffixes: [],                                  example: "gpt-6.2-sol",      below: "gpt-6-sol" },
+  { provider: "google",    family: "carbon", label: "Gemini 4 Carbon", ids: ["gemini-{v}-carbon"],                                         since: "4",   suffixes: ["preview", "preview-{nn}-{nn}", "{nnn}"], example: "gemini-4-carbon", below: "gemini-3-carbon" },
+];
+
+const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+const shapeRe = (s: string) => escapeRe(s).replace(/\{v\}/g, "(\\d+(?:[.-]\\d+)*)").replace(/\{nnn\}/g, "\\d{3}").replace(/\{nn\}/g, "\\d{2}");
+const TOP_MATCHERS = TOP_FAMILIES.map((f) => ({ f, re: new RegExp(`^(?:${f.ids.map(shapeRe).join("|")})${f.suffixes.length ? `(?:-(?:${f.suffixes.map(shapeRe).join("|")}))?` : ""}$`) }));
+const versionParts = (v: string) => v.split(/[.-]/).map(Number);
+/** a >= b, number by number; a missing part is 0, so "6" is below "6.1" and "4.5" is at or above "4". */
+function versionAtLeast(a: string, b: string): boolean {
+  const x = versionParts(a), y = versionParts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d > 0; }
+  return true;
+}
+/** The top family row an id belongs to at a version that counts, or null. Expects the id canonical and without an effort marker. */
+export function topFamily(m: string): TopFamily | null {
+  for (const { f, re } of TOP_MATCHERS) {
+    const hit = re.exec(m);
+    if (!hit) continue;
+    const v = hit.slice(1).find((x) => x !== undefined);
+    if (!f.since || (v !== undefined && versionAtLeast(v, f.since))) return f;
+  }
+  return null;
 }
 
 /** Compare underlying models at Lean trust boundaries without rewriting their historical reported IDs. */

@@ -191,3 +191,29 @@ test("Gemini 4 Carbon, Google's most capable model, is tier 1 at high or above; 
   for (const raw of ["google/gemini-4-carbon", "Gemini-4-Carbon (High)", "gemini-4-carbon:latest", "gemini-4-carbon-latest"]) assert.equal(canonicalModel(raw), "gemini-4-carbon", raw);
   assert.notEqual(canonicalModel("gemini-4-carbon"), canonicalModel("gemini-4-argon"));
 });
+
+// Dec 17 2026 (Chris: "Go: one table of each provider's top model family"): the top families are rows of TOP_FAMILIES, not code rules.
+// Every row is walked: its example is tier 1 under its provider, a version below `since` is not, the next major version is, a size
+// sibling is not, and docs/model-tiers.md names it, so a new row cannot land without its doc line.
+test("every top family row: example tier 1, below-version and size siblings not, newer version tier 1, documented", async () => {
+  const { TOP_FAMILIES, topFamily, defaultTier, providerFromModel, tierForEffort } = await import("../src/lib/model-id.ts");
+  const doc = (await import("node:fs")).readFileSync(new URL("../docs/model-tiers.md", import.meta.url), "utf8");
+  for (const f of TOP_FAMILIES) {
+    assert.equal(defaultTier(f.example).tier, 1, f.example);
+    assert.equal(topFamily(f.example), f, f.example);
+    assert.equal(providerFromModel(f.example), f.provider, f.example);
+    assert.equal(tierForEffort(defaultTier(f.example).tier, "medium").tier, 2, `${f.example} below high thinking`);
+    if (f.since) {
+      assert.ok(f.below, `${f.family} has a below-version example`);
+      assert.notEqual(defaultTier(f.below).tier, 1, f.below);
+      const next = String(Number(f.since.split(".")[0]) + 1);
+      const newer = f.ids.find((s) => s.includes("{v}")).replace("{v}", next);
+      assert.equal(defaultTier(newer).tier, 1, newer);
+    }
+    assert.notEqual(defaultTier(`${f.example}-mini`).tier, 1, `${f.example}-mini`);
+    assert.ok(doc.includes(f.label), `docs/model-tiers.md names ${f.label}`);
+    assert.ok(doc.includes(`\`${f.example}\``), `docs/model-tiers.md shows ${f.example}`);
+  }
+  for (const m of ["claude-fable-5-2", "claude-opus-5-5", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-carbon"]) assert.equal(defaultTier(m).tier, 1, m);
+  assert.equal(defaultTier("gemini-4-argon").tier, 3);
+});
