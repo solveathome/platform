@@ -15,7 +15,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 img="${1:?image}"; shift
 n="solveathome-gate-$$"
-cleanup() { docker rm -f "$n-app" "$n-pg" >/dev/null 2>&1; }
+cleanup() { docker rm -fv "$n-app" "$n-pg" >/dev/null 2>&1; }
 trap cleanup EXIT
 docker run -d --name "$n-pg" -e POSTGRES_USER=gate -e POSTGRES_PASSWORD=gate -e POSTGRES_DB=gate postgres:16-alpine >/dev/null
 ok=0; for i in $(seq 1 60); do docker exec "$n-pg" pg_isready -h 127.0.0.1 -U gate -d gate >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done
