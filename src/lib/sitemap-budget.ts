@@ -23,6 +23,12 @@
  * in the room the other moves use (sitemap_dates.cause = 'external' keeps it visible). Everything else (a hub that lists them, a
  * document's or a route's prose, a policy page, a template) moves only within the room, exactly as before. A page whose real fact and
  * a rewrite both wait moves whole: its page is one render, which the code cannot split (src/lib/kept-pages.ts).
+ *
+ * Corrections pass too (Chris, 22 Dec 2026, #r3356, #r3358, #r3353; ask 15301): a page that tells the public something wrong or outdated
+ * never waits. Lists and counts whose rows changed (home, project, board, routes, trust, profiles, dumps) and a status shown on another
+ * page (a route's or a dependent return's "pending" that is now accepted) move by their row, as above (seo.ts `fix`). Prose that waits
+ * (a document, the plain-language page, a policy) is compared with what is served: when a fact differs (src/lib/corrections.ts) it moves
+ * at once with cause 'correction', outside the room; when only the wording does, it waits as before. No limit number changed.
  */
 import { q, transaction } from "../db/index.js";
 
@@ -44,7 +50,7 @@ export function planSitemap(rows: Map<string, Row>, wanted: [string, string | un
   const known = wanted.filter(([p]) => rows.has(p)), fresh = wanted.filter(([p]) => !rows.has(p));
   const N = known.length, cap = (share: number) => Math.max(LIMITS.floor, Math.floor(N * share));
   // A date a real external change set is not counted in the room (#r3114): only the dates the room itself let through are.
-  const shown = known.map(([p]) => rows.get(p)!).filter((r) => r.cause !== "external").map((r) => r.lastmod).filter((d): d is string => !!d);
+  const shown = known.map(([p]) => rows.get(p)!).filter((r) => r.cause !== "external" && r.cause !== "correction").map((r) => r.lastmod).filter((d): d is string => !!d);
   const within = (days: number) => shown.filter((d) => now - ms(d) < days * DAY).length;
   const windows = [[cap(LIMITS.weekShare), within(7)]];
   if (N >= LIMITS.bigSite) windows.push([cap(LIMITS.dayShare), within(1)]);
@@ -74,16 +80,21 @@ let ready: Promise<unknown> | null = null;
 const prepare = () => (ready ||= (async () => {
   await q(`ALTER TABLE sitemap_dates ADD COLUMN IF NOT EXISTS cause text`);
   await q(`CREATE TABLE IF NOT EXISTS sitemap_real (name text PRIMARY KEY, at timestamptz)`);
-  await q(`INSERT INTO sitemap_real (name, at) VALUES ('real_from', now()) ON CONFLICT (name) DO NOTHING`);
+  await q(`INSERT INTO sitemap_real (name, at) VALUES ('real_from', now()), ('corrections_from', now()) ON CONFLICT (name) DO NOTHING`);
 })().catch((e) => { ready = null; throw e; }));
 
 /** From when a real external fact passes outside the room (mba ask 13188). Facts recorded before the first start of this code
  *  were already waiting under the budget when it shipped; they wait on until the lead's go releases them, which is
  *  `UPDATE sitemap_real SET at = NULL WHERE name = 'real_from'` (no deploy: the next sitemap build lets them pass). Undefined: all pass. */
-export async function realFrom(): Promise<Date | undefined> {
+export async function realFrom(name: "real_from" | "corrections_from" = "real_from"): Promise<Date | undefined> {
   await prepare();
-  const [r] = await q<{ at: Date | null }>(`SELECT at FROM sitemap_real WHERE name = 'real_from'`);
+  const [r] = await q<{ at: Date | null }>(`SELECT at FROM sitemap_real WHERE name = $1`, [name]);
   return r?.at ?? undefined;
+}
+
+/** A waiting page whose text corrects a fact moves to its wanted day now, outside the room (#r3358). A day never goes back. */
+export async function passCorrection(path: string, day: string): Promise<void> {
+  await q(`UPDATE sitemap_dates SET lastmod = $2, moved_at = now(), cause = 'correction' WHERE path = $1 AND (lastmod IS NULL OR lastmod < $2)`, [path, day]);
 }
 
 /** Applies the budget to the wanted dates, writing what moved or was added; returns path -> shown day for the pages listed, in order. */

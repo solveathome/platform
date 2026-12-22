@@ -22,6 +22,8 @@
  * A real external change (a decision, a reviewer's verdict, a route event, a paper's version or report, a new record; #r3114, mba ask
  * 13188) never waits here: the sitemap build moves its page's date at once, outside the budget (src/lib/sitemap-budget.ts), so the
  * page is no longer "waiting" and is rendered fresh and kept with its new date by the next build (at most the sitemap's ten minutes).
+ * Nor does a correction (Chris, 22 Dec 2026, #r3358): while a page waits, its kept text is compared with the text as it is now, and when a
+ * fact differs (src/lib/corrections.ts) the page and its date move at once; a rewording waits (seo.ts pageValidators).
  * The page is one render: a template or prose change waiting on the same page goes out with it (the code cannot split them).
  */
 import { deflateSync, inflateSync } from "node:zlib";
