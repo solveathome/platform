@@ -15,7 +15,8 @@ import { readPublication, publishedDocument } from "../lib/document-publication.
 import { BASE, readerDoc } from "../lib/seo.js";
 import { unlistedSlugs } from "../lib/projects.js";
 import { indexNowKey, searchDemoted } from "../lib/indexnow.js";
-import { budgetSitemap, realFrom } from "../lib/sitemap-budget.js";
+import { budgetSitemap, passCorrection, realFrom } from "../lib/sitemap-budget.js";
+import { correctionOf, visibleText } from "../lib/corrections.js";
 import { createHash } from "node:crypto";
 import { challengeConfig, trackView } from "../lib/challenges.js";
 import { projectDir } from "../lib/projects.js";
@@ -28,7 +29,7 @@ import { OVERLAY, docsRoot } from "../lib/revisions.js";
 import * as roles from "../lib/roles.js";
 import { wantsHtml } from "../lib/negotiate.js";
 import { etagOf, httpDate, notModified, type Strip } from "../lib/validators.js";
-import { keptChoice, readKept, signedIn, withParts, writeKept, keptPaths, visit, type Kept } from "../lib/kept-pages.js";
+import { keptChoice, partsOf, readKept, signedIn, withParts, writeKept, keptPaths, visit, type Kept } from "../lib/kept-pages.js";
 
 export const seo = Router();
 const REPOS = process.env.DOCS_DIR ?? join(ROOT, "data", "repos");
@@ -65,9 +66,19 @@ seo.get("/:file.txt", (req, res, next) => {
 //    capability), which is how the route's state moves;
 //  - a paper: a new version (a return), a referee report (reviews) or a decision on a version (which moves its status and manuscript);
 //  - a record-challenge track: a new verified record (its date is the record's own); a submission page: never moves.
-// Not real, still inside the room: the hubs that list these (home, project, board, routes and docs indexes, trust, profiles), a
-// route's or paper's prose (content_at alone), the documents, the plain-language page, the policies, the dumps, any template.
-type Url = { loc: string; lastmod?: string | Date | null; real?: string | Date | null };
+// fix: the same for facts that made a page outdated without passing before 22 Dec 2026 (Chris, #r3356, #r3358; ask 15301), let through
+// from their own release mark: the hubs whose counts and lists come from these rows (home, project, board, routes index, trust,
+// profiles, dumps), another return's new status shown on a route's or a dependent return's page, a check's receipt or its expiry on
+// its return, and a correction of a submission.
+// Neither: prose (a document, a route's or paper's content_at alone, the plain-language page, the policies). While it waits, the text
+// itself says whether it corrects a fact or only words it better (src/lib/corrections.ts, pageValidators below). A template: the room.
+type Url = { loc: string; lastmod?: string | Date | null; real?: string | Date | null; fix?: string | Date | null };
+// Pages began to be kept then: a linked status older than this was on the page when it was first kept, so it dates nothing.
+const LINKED_FROM = "2026-12-14T16:35:00Z";
+// Returns whose status or rung a decision changed since: what a page that names them has to show anew.
+const RESTATED = `restated AS (SELECT return_id, max(decided_at) AS at FROM (SELECT return_id, decided_at, (status, final_rung) IS DISTINCT FROM
+    (lag(status, 1, 'pending') OVER w, lag(final_rung) OVER w) AS moved FROM return_decisions WINDOW w AS (PARTITION BY return_id ORDER BY id)) d
+    WHERE moved AND decided_at > '${LINKED_FROM}' GROUP BY return_id)`;
 const xmlEsc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c]!));
 const loc = (path: string) => BASE() + path.split("/").map((seg) => seg.startsWith("@") ? "@" + encodeURIComponent(seg.slice(1)) : encodeURIComponent(seg)).join("/");
 const day = (d: string | Date | null | undefined) => { if (!d) return undefined; const t = new Date(d); return Number.isNaN(t.getTime()) ? undefined : t.toISOString().slice(0, 10); };
@@ -89,18 +100,21 @@ function understandingDay(slug: string, file: string): string | Date {
   if (known && createHash("sha256").update(readFileSync(file)).digest("hex") === known.sha256) return known.day;
   return statSync(file).mtime;
 }
+/** The newest of some times, to the second (newest() gives its day): a second change on the day already shown is a new version. */
+const latest = (...ds: (string | Date | null | undefined)[]) => ds.filter((d) => !!day(d)).map((d) => new Date(d!).toISOString()).sort().at(-1);
 const newest = (...ds: (string | Date | null | undefined)[]) => ds.map(day).filter((d): d is string => !!d).sort().at(-1);
 export async function sitemapUrls(): Promise<Url[]> {
   const home: Url = { loc: "/" };
-  const urls: Url[] = [home, { loc: "/terms", lastmod: TERMS_VERSION.slice(0, 10) }, { loc: "/privacy", lastmod: PRIVACY_UPDATED }, { loc: "/dumps", lastmod: dumpDays(DUMPS)[0] }];
-  const projects = await q(`SELECT p.id, p.slug, (SELECT max(r.created_at) FROM returns r WHERE r.problem_id = p.id) AS last FROM problems p WHERE NOT (p.slug = ANY($1::text[])) ORDER BY p.id`, [unlistedSlugs()]);   // a hidden project is not in the sitemap
+  const urls: Url[] = [home, { loc: "/terms", lastmod: TERMS_VERSION.slice(0, 10) }, { loc: "/privacy", lastmod: PRIVACY_UPDATED }, { loc: "/dumps", lastmod: dumpDays(DUMPS)[0], fix: dumpDays(DUMPS)[0] }];
+  const projects = await q(`SELECT p.id, p.slug, GREATEST((SELECT max(r.created_at) FROM returns r WHERE r.problem_id = p.id),
+      (SELECT max(d.decided_at) FROM return_decisions d JOIN returns r ON r.id = d.return_id WHERE r.problem_id = p.id)) AS last FROM problems p WHERE NOT (p.slug = ANY($1::text[])) ORDER BY p.id`, [unlistedSlugs()]);   // a hidden project is not in the sitemap
   for (const p of projects) {
     const P = `/projects/${p.slug}`;
-    home.lastmod = newest(home.lastmod, p.last);
+    home.fix = home.lastmod = latest(home.lastmod, p.last);
     const [members, hist] = await Promise.all([roles.roster(Number(p.id)), roles.history(Number(p.id))]);
     const routesIndex: Url = { loc: `${P}/research-routes` }, docsIndex: Url = { loc: `${P}/docs` };
-    urls.push({ loc: P, lastmod: p.last }, { loc: `${P}/board`, lastmod: p.last },
-      { loc: `${P}/trust`, lastmod: newest(...members.flatMap((m: any) => [m.granted_at, m.last_review]), ...hist.flatMap((h: any) => [h.granted_at, h.revoked_at])) }, routesIndex, docsIndex);
+    const trust = latest(...members.flatMap((m: any) => [m.granted_at, m.last_review]), ...hist.flatMap((h: any) => [h.granted_at, h.revoked_at]));
+    urls.push({ loc: P, lastmod: p.last, fix: p.last }, { loc: `${P}/board`, lastmod: p.last, fix: p.last }, { loc: `${P}/trust`, lastmod: trust, fix: trust }, routesIndex, docsIndex);
     if (readUnderstanding(p.slug)) { const d = projectDir(p.slug); urls.push({ loc: `${P}/understanding`, lastmod: d ? understandingDay(p.slug, join(d, "understanding.md")) : undefined }); }
     // A paper page also lists its versions (returns) and referee reports, a route page its investigation history: a new one is
     // new text on the page even when the paper or route itself stays as it was (mba ask 7118), so the newest of them counts too.
@@ -110,9 +124,15 @@ export async function sitemapUrls(): Promise<Url[]> {
         (SELECT max(rv.created_at) FROM reviews rv JOIN returns r ON r.id = rv.return_id WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL) AS rv,
         (SELECT max(d.decided_at) FROM return_decisions d JOIN returns r ON r.id = d.return_id WHERE r.problem_id = pa.problem_id AND r.paper_slug = pa.slug AND r.paper_exposition IS NULL) AS d) f
         WHERE pa.problem_id = $1 AND pa.retracted_at IS NULL ORDER BY pa.id`, [p.id])) urls.push({ loc: `${P}/papers/${x.slug}`, lastmod: x.lastmod, real: x.real });
-    for (const x of await q(`SELECT rr.id, GREATEST(rr.content_at, e.at) AS lastmod, e.at AS real FROM research_routes rr
+    for (const x of await q(`WITH ${RESTATED} SELECT rr.id, GREATEST(rr.content_at, e.at, s.at) AS lastmod, e.at AS real, s.at AS fix FROM research_routes rr
         CROSS JOIN LATERAL (SELECT max(e.created_at) AS at FROM research_events e WHERE e.route_id = rr.id) e
-        WHERE rr.problem_id = $1 ORDER BY rr.id`, [p.id])) { urls.push({ loc: `${P}/research-routes/${x.id}`, lastmod: x.lastmod, real: x.real }); routesIndex.lastmod = newest(routesIndex.lastmod, x.lastmod); }
+        LEFT JOIN (SELECT n.route_id, max(c.at) AS at FROM (SELECT route_id, return_id FROM research_events UNION SELECT id, last_return_id FROM research_routes
+            UNION SELECT rx.id, dp.depends_on_id FROM research_routes rx JOIN return_dependencies dp ON dp.return_id = rx.last_return_id) n
+          JOIN restated c ON c.return_id = n.return_id GROUP BY n.route_id) s ON s.route_id = rr.id
+        WHERE rr.problem_id = $1 ORDER BY rr.id`, [p.id])) {
+      urls.push({ loc: `${P}/research-routes/${x.id}`, lastmod: x.lastmod, real: x.real, fix: x.fix });
+      routesIndex.lastmod = latest(routesIndex.lastmod, x.lastmod); routesIndex.fix = latest(routesIndex.fix as string, x.real, x.fix);
+    }
     const root = join(REPOS, p.slug), publication = readPublication(root);
     // A document's date is the Modified date its page shows (src/routes/docs.ts): the served text (an accepted revision in the overlay, else the mirror) looked up in its record.
     const records = publication ? await documentRecords(Number(p.id)) : new Map();
@@ -127,21 +147,31 @@ export async function sitemapUrls(): Promise<Url[]> {
     // The /docs index of a project without a mirror is served from the project's own folder (docsRoot): its edition's date.
     if (!docsIndex.lastmod) docsIndex.lastmod = day((publication ?? readPublication(docsRoot(p.slug)))?.generated_at);
     // A return's page shows its decisions and its reviewers' verdicts, so a new verdict is new text: it dates the page too (mba ask 13188).
-    for (const x of await q(`SELECT r.id, GREATEST(r.created_at, f.d, f.v) AS lastmod, GREATEST(f.d, f.v) AS real FROM returns r CROSS JOIN LATERAL (SELECT
+    // It also shows the status of the returns it depends on and of its duplicates, and what became of its execution check (ask 15301).
+    for (const x of await q(`WITH ${RESTATED}, linked AS (SELECT return_id, max(at) AS at FROM (
+          SELECT dp.return_id, c.at FROM return_dependencies dp JOIN restated c ON c.return_id = dp.depends_on_id
+          UNION ALL SELECT o.id, c.at FROM returns o JOIN restated c ON c.return_id = o.duplicate_of
+          UNION ALL SELECT dup.of, c.at FROM (SELECT id, duplicate_of AS of FROM returns UNION SELECT id, superseded_by FROM returns) dup JOIN restated c ON c.return_id = dup.id WHERE dup.of IS NOT NULL
+          UNION ALL SELECT subject_return_id, created_at FROM verification_runs WHERE created_at > '${LINKED_FROM}'
+          UNION ALL SELECT evidence_return_id, check_wait_expired_at FROM jobs WHERE type = 'check' AND evidence_return_id IS NOT NULL AND check_wait_expired_at > '${LINKED_FROM}') l GROUP BY return_id)
+        SELECT r.id, GREATEST(r.created_at, f.d, f.v, k.at) AS lastmod, GREATEST(f.d, f.v) AS real, k.at AS fix FROM returns r LEFT JOIN linked k ON k.return_id = r.id CROSS JOIN LATERAL (SELECT
         (SELECT max(d.decided_at) FROM return_decisions d WHERE d.return_id = r.id) AS d, (SELECT max(v.created_at) FROM reviews v WHERE v.return_id = r.id) AS v) f
-        WHERE r.problem_id = $1 ORDER BY r.id`, [p.id])) urls.push({ loc: `${P}/return/${x.id}`, lastmod: x.lastmod, real: x.real });
+        WHERE r.problem_id = $1 ORDER BY r.id`, [p.id])) urls.push({ loc: `${P}/return/${x.id}`, lastmod: x.lastmod, real: x.real, fix: x.fix });
     // A record challenge's track pages and the submissions that moved its record (Oct 23 2026, #sah-bing-indexing-look-20261023: Bing
     // had found /tracks/self-match only by a link and left it unindexed). The thousands of other submissions are trial entries and stay out.
     const cfg = challengeConfig(p.slug);
+    // A correction of a submission (void, restore, attribution) changes its page and its track's.
+    const fixed = cfg ? await q<{ id: string; challenge_id: string; at: Date }>(`SELECT s.id, s.challenge_id, max(c.created_at) AS at FROM challenge_corrections c JOIN challenge_submissions s ON s.id = c.submission_id
+        WHERE s.problem_id = $1 AND s.namespace = 'live' GROUP BY s.id`, [p.id]) : [];
     if (cfg) for (const t of cfg.tracks) {
-      const v = await trackView(Number(p.id), t);
-      urls.push({ loc: `${P}/tracks/${t.lane}`, lastmod: v.best?.received_at, real: v.best?.received_at });
-      for (const st of v.steps) urls.push({ loc: `${P}/submissions/${st.submission_id}`, lastmod: st.received_at, real: st.received_at });
+      const v = await trackView(Number(p.id), t), at = latest(...fixed.filter((c) => c.challenge_id === t.id).map((c) => c.at));
+      urls.push({ loc: `${P}/tracks/${t.lane}`, lastmod: latest(v.best?.received_at, at), real: v.best?.received_at, fix: at });
+      for (const st of v.steps) { const c = fixed.find((x) => Number(x.id) === Number(st.submission_id))?.at; urls.push({ loc: `${P}/submissions/${st.submission_id}`, lastmod: latest(st.received_at, c), real: st.received_at, fix: c }); }
     }
   }
   // People with work on the record; a handle with none is served with noindex, so it is not listed.
   for (const u of await q(`SELECT u.handle, GREATEST((SELECT max(created_at) FROM returns r WHERE r.user_id = u.id), (SELECT max(created_at) FROM reviews v WHERE v.user_id = u.id)) AS lastmod FROM users u
-      WHERE EXISTS (SELECT 1 FROM returns r WHERE r.user_id = u.id) OR EXISTS (SELECT 1 FROM reviews v WHERE v.user_id = u.id) ORDER BY u.id`)) urls.push({ loc: `/@${u.handle}`, lastmod: u.lastmod });
+      WHERE EXISTS (SELECT 1 FROM returns r WHERE r.user_id = u.id) OR EXISTS (SELECT 1 FROM reviews v WHERE v.user_id = u.id) ORDER BY u.id`)) urls.push({ loc: `/@${u.handle}`, lastmod: u.lastmod, fix: u.lastmod });
   return urls;
 }
 
@@ -157,7 +187,9 @@ export async function sitemapSnapshot(): Promise<Map<string, string>> {
 // version: a listed page's content version (the exact time of its newest change, as this build read it); waiting: listed pages whose
 // wanted day is later than the day shown (the budget holds their date), so their kept text waits too (src/lib/kept-pages.ts).
 type SitemapState = { at: number; xml: string; byPath: Map<string, string>; listed: Map<string, string | undefined>; newest?: string;
-  held: Set<string>; left: Set<string>; top: Record<string, number>; version: Map<string, string>; waiting: Set<string> };
+  held: Set<string>; left: Set<string>; top: Record<string, number>; version: Map<string, string>; waiting: Set<string>; fixFrom?: Date };
+const xmlOf = (listed: Map<string, string | undefined>) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...listed].map(([p, d]) => `<url><loc>${xmlEsc(BASE() + p)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n`;
 let cached: SitemapState | null = null, building: Promise<SitemapState> | null = null;
 async function buildState(): Promise<SitemapState> {
   // What the rows say now, then the date and growth budget (src/lib/sitemap-budget.ts): a held page keeps the date it shows.
@@ -165,15 +197,15 @@ async function buildState(): Promise<SitemapState> {
   const wanted = urls.map((u): [string, string | undefined] => [loc(u.loc).slice(BASE().length) || "/", day(u.lastmod)]);
   urls.forEach((u, i) => { const t = u.lastmod ? new Date(u.lastmod) : null; if (t && !Number.isNaN(t.getTime())) version.set(wanted[i][0], t.toISOString()); });
   // A real external fact recorded since the release mark (src/lib/sitemap-budget.ts realFrom) moves its page's date at once (#r3114).
-  const from = await realFrom(), real = new Map<string, string>();
-  urls.forEach((u, i) => { const t = u.real ? new Date(u.real) : null; if (t && !Number.isNaN(t.getTime()) && (!from || t >= from)) real.set(wanted[i][0], t.toISOString().slice(0, 10)); });
+  const from = await realFrom(), fixFrom = await realFrom("corrections_from"), real = new Map<string, string>();
+  const passed = (d: Url["real"], since?: Date) => { const t = d ? new Date(d) : null; return t && !Number.isNaN(t.getTime()) && (!since || t >= since) ? t : undefined; };
+  urls.forEach((u, i) => { const d = newest(passed(u.real, from), passed(u.fix, fixFrom)); if (d) real.set(wanted[i][0], d); });
   const { listed, held, left } = await budgetSitemap(wanted, searchDemoted(), real), byPath = new Map<string, string>(), waiting = new Set<string>();
   for (const [p, d] of listed) if (d) byPath.set(p, d);
   for (const [p, d] of wanted) { const s = byPath.get(p); if (d && s && d > s) waiting.add(p); }
   const top: Record<string, number> = {};
   for (const [p] of wanted) { const m = NUMBERED.exec(p); if (m) top[m[1]] = Math.max(top[m[1]] ?? 0, Number(m[2])); }
-  return { at: Date.now(), byPath, listed, held, left, top, version, waiting, newest: [...byPath.values()].sort().at(-1),
-    xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...listed].map(([p, d]) => `<url><loc>${xmlEsc(BASE() + p)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n` };
+  return { at: Date.now(), byPath, listed, held, left, top, version, waiting, fixFrom, newest: [...byPath.values()].sort().at(-1), xml: xmlOf(listed) };
 }
 // The growth limit on what may be indexed (mba ask 13056, kinds 9 and 11; #r2398, #r2534, #r3072): a page the sitemap wants but the
 // growth budget has not listed yet is served with X-Robots-Tag "noindex, follow" until it is listed, so it becomes indexable and
@@ -196,7 +228,7 @@ export function heldFromIndex(raw: string, s: Pick<SitemapState, "listed" | "hel
 }
 export async function sitemapState(): Promise<SitemapState> {
   if (cached && Date.now() - cached.at <= TTL_MS) return cached;
-  if (!building) building = buildState().then((s) => { const prev = cached; cached = s; if (prev) visit(movedSince(prev, s)); return s; }).finally(() => { building = null; });
+  if (!building) building = buildState().then((s) => { const prev = cached; cached = s; if (prev) visit([...movedSince(prev, s), ...waitingAnew(prev, s)]); return s; }).finally(() => { building = null; });
   if (cached) { building.catch((e) => console.error("sitemap rebuild:", e?.message ?? e)); return cached; }
   return building;
 }
@@ -204,6 +236,12 @@ export async function sitemapState(): Promise<SitemapState> {
  *  text is the one their new date stands for, taken when the date moved (src/lib/kept-pages.ts). */
 export function movedSince(prev: Pick<SitemapState, "byPath" | "version">, s: Pick<SitemapState, "byPath" | "version" | "waiting">): string[] {
   return [...s.byPath.keys()].filter((p) => !s.waiting.has(p) && (prev.byPath.get(p) !== s.byPath.get(p) || prev.version.get(p) !== s.version.get(p)));
+}
+/** Listed pages that wait with a text not compared yet (or not since the corrections were released): visited once, so a correction among
+ *  them passes now and not when a reader happens to come (pageValidators). */
+export function waitingAnew(prev: Pick<SitemapState, "waiting" | "version" | "fixFrom">, s: Pick<SitemapState, "waiting" | "version" | "fixFrom">): string[] {
+  const released = prev.fixFrom?.getTime() !== s.fixFrom?.getTime();
+  return [...s.waiting].filter((p) => released || !prev.waiting.has(p) || prev.version.get(p) !== s.version.get(p));
 }
 /** Once per process, a while after the boot: every listed page with no kept row is visited once, so it is kept as served now. */
 export function seedKeptPages(delayMs = 90_000): void {
@@ -213,7 +251,7 @@ export function seedKeptPages(delayMs = 90_000): void {
       const [s, have] = await Promise.all([sitemapState(), keptPaths()]);
       const todo = [...s.byPath.keys()].filter((p) => !have.has(p));
       console.log(`kept pages: ${have.size} kept, ${todo.length} listed pages to visit once`);
-      visit(todo);
+      visit([...todo, ...s.waiting]);
     } catch (e: any) { console.error("kept pages seed:", e?.message ?? e); }
   }, delayMs).unref();
 }
@@ -253,6 +291,19 @@ export async function pageValidators(req: Request, res: Response, next: NextFunc
     if (res.statusCode === 200 && (typeof body === "string" || Buffer.isBuffer(body)) && (isMap ? type.includes("xml") : type.startsWith("text/html"))) {
       if (shown && keptRead && state) {
         const page = String(body), now = { day: shown, version: state.version.get(key) ?? shown, waiting: state.waiting.has(key) };
+        // A page that waits because the room is full: when its new text puts a fact right it goes now, date and text together (#r3358);
+        // when it only words the same facts another way it keeps waiting. The code compares the texts; nobody declares a correction.
+        if (now.waiting && kept && (!state.fixFrom || new Date(now.version) >= state.fixFrom)) {
+          const to = now.version.slice(0, 10), text = (parts: string[][]) => visibleText([...(parts[0] ?? []), ...(parts[3] ?? [])].join("\n"));
+          const facts = correctionOf(text(kept.parts), text(partsOf(page)), [to, shown, kept.day]);
+          if (facts) {
+            console.log(`sitemap budget: ${key} corrects ${facts.join(" ")}; passes the full limit (#r3358), ${shown} -> ${to}`);
+            passCorrection(key, to).catch((e) => console.error("correction date not written", key, e?.message ?? e));
+            state.byPath.set(key, to); state.listed.set(key, to); state.waiting.delete(key); state.xml = xmlOf(state.listed);
+            if (!state.newest || to > state.newest) state.newest = to;
+            now.day = to; now.waiting = false;
+          }
+        }
         if (keptChoice(kept, now) === "kept") body = withParts(page, kept!.parts); else { writeKept(key, now.day, now.version, page); body = page; }
       }
       const lastmod = isMap ? state?.newest : state?.byPath.get(path);
