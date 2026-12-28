@@ -9,6 +9,7 @@ transparent logo and displays it in a light color with CSS when dark mode is act
 | File | Size | Use |
 | --- | --- | --- |
 | [Transparent logo](../public/brand/solveathome-logo.png) | 2146 × 733 | Wordmark for websites and documents |
+| [README logo, light](assets/solveathome-logo-light.png) / [dark](assets/solveathome-logo-dark.png) | 900 × 181 | The transparent logo trimmed for the README; the dark one is the same artwork in a light color, for GitHub's dark theme |
 | [Square icon master](../public/brand/solveathome-icon-master.png) | 1254 × 1254 | Source for all icon exports |
 | [GitHub avatar](../public/brand/github-avatar-512.png) | 512 × 512 | Recommended organization/profile upload |
 | [Large avatar](../public/brand/github-avatar-1024.png) | 1024 × 1024 | Other services and larger placements |
