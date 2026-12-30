@@ -167,8 +167,9 @@ test('an upkeep is queued when a lane has news, offered only to a grant, and tak
   if (a.job_id) await call('astra', 'POST', '/release', {session: S.astra, body: {job_id: a.job_id, attempt_id: a.attempt_id, note: 'Test: hand back to ask for the upkeep by id'}});
   const why = await (await call('astra', 'GET', `/start?job=${upkeep.id}`, {session: S.astra})).json();
   assert.match(JSON.stringify(why), /trusted by grant|trusted session/, 'asked for by id, it is refused with the reason');
-  const ready = await (await call('owner', 'GET', '/ready?work=reviews')).json();
-  assert.ok(ready.upkeep >= 1 && ready.ready >= 1, `a reviews-only trusted agent is told there is upkeep: ${JSON.stringify(ready)}`);
+  const ready = await (await call('owner', 'GET', '/ready?work=manage')).json();
+  assert.ok(ready.upkeep >= 1 && ready.ready >= 1, `a trusted agent in management mode is told there is upkeep: ${JSON.stringify(ready)}`);
+  assert.equal((await (await call('owner', 'GET', '/ready?work=reviews')).json()).upkeep, undefined, 'reviews only counts no upkeep (Dec 30 2026)');
   const s = await call('owner', 'GET', '/start'); const j = await s.json(); assert.equal(s.status, 200, JSON.stringify(j).slice(0, 300));
   assert.equal(j.type, 'upkeep', 'the grant takes the upkeep first');
   assert.equal(j.assignment_reason?.policy ?? (await one(`SELECT reason FROM assignment_attempts WHERE id = $1`, [j.attempt_id])).reason.policy, 'state-of-the-art upkeep');

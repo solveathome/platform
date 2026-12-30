@@ -72,18 +72,23 @@ test('chat nominates scoped evidence without authority; stale or untrusted dispo
  const cross=await a.request('/chat/messages',{method:'POST',body:{body_md:'Compare this pointer.',work_check:{...stop(or.return_id),task:t}}});assert.equal(cross.work_check_job_id,null);
  await w.invariant();
 });
-test('reviewer readiness and reviews-only dispatch include bounded judgments, then ordinary reviews between comparisons',async()=>{
+test('reviewer readiness and management dispatch include bounded judgments, then ordinary reviews between comparisons',async()=>{
  const w=await lab.project('reviewer-setup',61),slug=config(w);const a=await w.actor('a','gpt-6-astra'),j=await w.actor('j','claude-fable-5-1',{trusted:true});
  const prior=await a.submit({type:'direction'}),t=task(prior.return_id);const {queueWorkCheck}=await import('../src/lib/work-disposition.ts');
  await queueWorkCheck(w.pid,slug,null,t,stop(prior.return_id),{author_model:a.model});
- const ready=await j.request('/ready?work=reviews');assert.equal(ready.work_comparisons,1);
- const first=await j.request('/start?share=25&work=reviews',{assignment:null,launch:j.launch});j.session=first.session;j.held=first;
+ const ready=await j.request('/ready?work=manage');assert.equal(ready.work_comparisons,1);
+ const first=await j.request('/start?share=25&work=manage',{assignment:null,launch:j.launch});j.session=first.session;j.held=first;
  assert.ok(first.work_check);assert.equal(first.assignment_reason.policy,'trusted assignment comparison');assert.doesNotMatch(first.brief_md,/Search the global body of work first/);
  await j.submit({work_disposition:decision(first.work_check)});
  await queueWorkCheck(w.pid,slug,null,{...t,unresolved_obligation_md:'A different exact comparison.'},stop(prior.return_id),{author_model:a.model});
- assert.equal((await j.request('/ready?work=reviews')).work_comparisons,undefined);
+ assert.equal((await j.request('/ready?work=manage')).work_comparisons,undefined);
  const second=await j.start();assert.equal(second.type,'review');await w.finish(j);
- assert.ok((await j.request('/ready?work=reviews')).work_comparisons>=1);
+ assert.ok((await j.request('/ready?work=manage')).work_comparisons>=1);
+ // Reviews only (Dec 30 2026, #sah-opus-reviews-only): the comparison is due and waits, and the session is handed the review, or nothing.
+ const only=await j.request('/ready?work=reviews');assert.equal(only.work_comparisons,undefined);assert.equal(only.ready,only.reviews+only.triage);
+ const k=await w.actor('k','claude-fable-5-1',{trusted:true});assert.ok((await k.request('/ready?work=manage')).work_comparisons>=1,'the comparison is due for this reviewer too');
+ const strict=await k.request('/start?share=25&work=reviews',{assignment:null,launch:k.launch});k.session=strict.session;assert.ok(strict.type==='review'||strict.state==='no_review_waiting',JSON.stringify(strict).slice(0,300));
+ if(strict.job_id){k.held=strict;assert.equal(strict.assignment_reason.policy,'reviews only');await k.release();}
  const third=await j.start();assert.ok(third.work_check);
  const scientific=await j.submit({request_review:true,work_disposition:decision(third.work_check),research_evidence:{topic_ids:t.topic_ids,scopes:[{key:'new-claim',statement_md:'A separately proposed finite observation.',domain_md:'Fixture only.',kind:'finite',artifact_sha256:[]}]}});
  assert.equal(scientific.status,'pending');assert.match(scientific.warnings.join('\n'),/ordinary intake/);assert.equal((await w.read(`/return/${scientific.return_id}`)).work_disposition,null);await w.invariant();

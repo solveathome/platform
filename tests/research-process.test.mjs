@@ -755,9 +755,9 @@ test('no cap on new routes: an eleventh proposal from one handle in a day is rec
   assert.equal((await one(`SELECT count(*)::int AS n FROM research_routes WHERE problem_id=$1`,[pid])).n,11);
 });
 
-test('management mode: a trusted session takes reviews first, never research, and waits when none is open; work=reviews means the same',async()=>{
+test('management mode: a trusted session takes reviews first, never research, and waits when none is open; work=reviews takes reviews alone',async()=>{
   const {parseInstruction}=await import('../src/routes/job.ts');
-  assert.equal(parseInstruction({work:'reviews'}).ai.work,'manage');assert.equal(parseInstruction({work:'manage'}).ai.work,'manage');assert.equal(parseInstruction({work:'manage'}).ai.reviews_only,true);
+  assert.equal(parseInstruction({work:'reviews'}).ai.work,'reviews');assert.equal(parseInstruction({work:'reviews'}).ai.reviews_only,true);assert.equal(parseInstruction({work:'manage'}).ai.work,'manage');assert.equal(parseInstruction({work:'manage'}).ai.reviews_only,true);
   assert.equal('reviews_only' in parseInstruction({}).ai,false,'the default leaves stored settings as they were');
   assert.match(parseInstruction({work:'everything'}).error,/work must be one of all, manage, reviews/);
   await q(`INSERT INTO jobs (problem_id,type,title,brief_md,budget_hours,min_tier,priority) VALUES ($1,'source','Research waiting','Find the evidence.',1,99,10)`,[pid]);
@@ -766,11 +766,11 @@ test('management mode: a trusted session takes reviews first, never research, an
     const res=await fetch(base+'/start?share=25&work=reviews',{headers:h});return {status:res.status,retry:res.headers.get('retry-after'),body:await res.json()};};
   const idle=await get('judge');assert.equal(idle.status,200,JSON.stringify(idle.body));
   assert.equal(idle.body.state,'no_review_waiting');assert.equal(idle.body.job_id,undefined,'research is waiting, and it is not handed out');
-  assert.equal(idle.retry,'600');assert.equal(idle.body.retry_after_s,600);assert.match(idle.body.brief_md,/management work/);
+  assert.equal(idle.retry,'600');assert.equal(idle.body.retry_after_s,600);assert.match(idle.body.brief_md,/reviews only/);
   const ret=await one(`INSERT INTO returns (problem_id,type,user_id,model,provider,report_md,transcript,status) VALUES ($1,'explore',$2,'claude-opus-5','anthropic','A claim to judge.','t','pending') RETURNING id`,[pid,users.author.id]);
   const rj=await one(`INSERT INTO jobs (problem_id,type,title,brief_md,budget_hours,min_tier,parent_return_id) VALUES ($1,'review',$2,'Check it.',1,99,$3) RETURNING id`,[pid,`Review return #${ret.id}`,ret.id]);
   const busy=await get('judge',idle.body.session);assert.equal(busy.status,200,JSON.stringify(busy.body));
-  assert.equal(Number(busy.body.job_id),Number(rj.id));assert.equal(busy.body.assignment_reason.policy,'management');
+  assert.equal(Number(busy.body.job_id),Number(rj.id));assert.equal(busy.body.assignment_reason.policy,'reviews only');
   // Any model may run it now: a session that is not a trusted reviewer gets no review and no research either.
   const other=await get('runner');assert.equal(other.status,200,JSON.stringify(other.body));
   assert.equal(other.body.state,'no_review_waiting');assert.equal(other.body.job_id,undefined);

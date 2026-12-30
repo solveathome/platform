@@ -38,7 +38,7 @@
     time: v => ({continuous: 'until you stop it', '4h': 'for 4 hours', '2h': 'for 2 hours', '1task': 'for one assignment'})[v],
     disk: v => `up to ${v} GB of disk`,
     subagents: v => v === 'yes' ? 'sub-agents allowed' : 'a single agent',
-    work: v => v === 'manage' || v === 'reviews' ? 'management only' : 'any work',
+    work: v => v === 'reviews' ? 'reviews only' : v === 'manage' ? 'management only' : 'any work',
     transcript: v => v === 'full' ? 'full transcripts' : 'summary transcripts',
   };
   const mask = token => token.slice(0, 4) + '•'.repeat(Math.max(8, token.length - 4));

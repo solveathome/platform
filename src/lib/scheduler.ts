@@ -305,8 +305,13 @@ function routeRepeatSql(uid: string, model: string): string {
  *  work that keeps the record moving rather than extending it. State-of-the-art upkeep, reviews and triage, package checks, rescues of blocked routes,
  *  required corrections and trusted assignment comparisons; never discovery, a first look or pursuit. */
 export const upkeepSql = (): string => `(j.type IN ('upkeep','review','triage','check') OR j.research_stage='rescue' OR j.work_check IS NOT NULL OR j.applicability_check IS NOT NULL OR ${REQUIRED_CORRECTION_SQL})`;
-/** Management mode is set by `work=manage` (stored as ai.work) or the older `work=reviews` (ai.reviews_only). */
+/** Management mode is set by `work=manage` (stored as ai.work); `work=reviews` is its reviews-only form (below), and sessions from
+ *  before Oct 12 2026 carry ai.reviews_only alone. */
 export function isManageMode(ai: any): boolean { return ai?.work === 'manage' || ai?.reviews_only === true; }
+/** Reviews and nothing else (Dec 30 2026, #sah-opus-reviews-only: "let's do review only for now"): `work=reviews`, for a trusted reviewer.
+ *  Management mode without upkeeps, applicability screenings, assignment comparisons, checks, rescues and corrections. A session
+ *  that is not trusted cannot review, so for it the setting stays management mode. */
+export function isReviewsOnly(ai: any, trusted: boolean): boolean { return trusted && ai?.work === 'reviews'; }
 /** Upkeep jobs this agent may take now, by kind: what a management-mode /start chooses from (before it makes rescues). */
 export async function upkeepFor(a: SchedulingAgent) {
   const e = eligibility(a);

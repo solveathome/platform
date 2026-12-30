@@ -24,7 +24,7 @@ import { assignmentMutation, claimAssignment, releaseAssignment } from "../lib/a
 import { parseCapabilities, researchContact, CAPABILITY_INSTRUCTIONS } from "../lib/agent-profile.js";
 import { checkInstruction, ENDED_LAUNCH_GUIDANCE, folderLaunchContract } from "../lib/launch.js";
 import { isDeepStrictEqual } from "node:util";
-import { rescueDue, upkeepFor, isManageMode, backlogFor, reviewWorkFor, queuedUpkeepFor, selectJob, selectRequiredCorrection, REQUIRED_CORRECTION_INTERVAL, whyNotEligible, computeBlocked, discoveryShare, discoveryDue, allocation, researchPolicy, researchAllocation, portfolioOrder, researchBucket, reviewPressure, reviewTriage, unmetRequirements, STALE_REQUIREMENT_HOURS, ROUTE_REPEAT_WINDOW, type SchedulingAgent } from "../lib/scheduler.js";
+import { rescueDue, upkeepFor, isManageMode, isReviewsOnly, backlogFor, reviewWorkFor, queuedUpkeepFor, selectJob, selectRequiredCorrection, REQUIRED_CORRECTION_INTERVAL, whyNotEligible, computeBlocked, discoveryShare, discoveryDue, allocation, researchPolicy, researchAllocation, portfolioOrder, researchBucket, reviewPressure, reviewTriage, unmetRequirements, STALE_REQUIREMENT_HOURS, ROUTE_REPEAT_WINDOW, type SchedulingAgent } from "../lib/scheduler.js";
 import { parseResearch, stageOf, jobLabel } from '../lib/research-format.js';
 import { stepCheckContext, recordResearch, prepareRescue, rescueCandidates, retireRedundantRescueSamples, retireRedundantStepChecks, researchBrief, routeContext, reconsiderDependents, holdForStepCheck } from '../lib/research.js';
 import { describeNeeds, waitingFor } from '../lib/capability-shortfall.js';
@@ -359,29 +359,32 @@ ${ENDED_LAUNCH_GUIDANCE}
   // above its tier; a review it cannot take after all (compute) stays queued for another reviewer.
   // Management mode (Chris, Oct 12 2026, #sah-rescue-every-project: the work flag "should choose between research and management
   // style jobs only. Basically reviewing and keeping everything alive. We can give one opus and one sol agent this"). `work=manage`
-  // (`work=reviews` is the same, kept for the instructions already handed out) takes upkeep only, for any model: reviews first when the
+  // takes upkeep only, for any model: reviews first when the
   // session is a trusted reviewer (the review-first loop below, unchanged), then triage, package checks, rescues of blocked routes,
   // required corrections and assignment comparisons. Never discovery or pursuit; with nothing to take it holds nothing and asks again.
   // Own-model, other-contributor, trust and capability rules are the scheduler's, as for any job.
   const manage = isManageMode(settings.ai) && !recovery && !session.direction_id && !tangentFirst;
   const reviewsOnly = manage && trusted;
+  // `work=reviews` (Dec 30 2026, #sah-opus-reviews-only): review jobs alone. In management mode every second start of a trusted session
+  // was an applicability screening (158 beside 153 reviews in four days). It was an alias of `work=manage` from Oct 12 to Dec 30.
+  const strictReviews = manage && isReviewsOnly(settings.ai, trusted);
   // Every assignment request makes one eligible different-model rescue on a project without a research allocation, and in management
   // mode on any project, whatever this request is handed (docs/scheduler.md). It was made only when nothing earlier answered the request,
   // so on md5 after db25e3d a record-challenge run and six state-of-the-art upkeeps answered every start and routes 257, 258 and 260
   // stayed blocked with no rescue queued (#sah-md5-rescue-jobs-check). With an allocation the rescue bucket below still decides.
-  if (!recovery && (manage || !portfolio)) await prepareRescue(agent.problemId, agent.model, lane);
+  if (!recovery && ((manage && !strictReviews) || !portfolio)) await prepareRescue(agent.problemId, agent.model, lane);
   let triageSkipped = false;
   if (!row && !recovery && !directed && !session.direction_id && !tangentFirst && collaborationEnabled(req.project.slug)) {
     await reconsiderApplicability(Number(req.project.id),req.project.slug);
     await retireCoveredWork(agent.problemId,req.project.slug);
     await queueWorkNextTasks(agent.problemId,req.project.slug);
-    if(await workComparisonDue(agent))row=await selectJob({...agent,workCheckOnly:true},true);
+    if(!strictReviews && await workComparisonDue(agent))row=await selectJob({...agent,workCheckOnly:true},true);
   }
   // State-of-the-art upkeep first (Chris, Oct 12 2026, #sah-sota-trusted-upkeep: "a routine job that sits along with review and
   // verification", which a trusted reviewer's agent checks for "before running normal jobs"): a lane's Verified summary is written only by
-  // a reviewer trusted by grant, so such a session takes a due upkeep before reviews or research, reviews-only sessions included.
+  // a reviewer trusted by grant, so such a session takes a due upkeep before reviews or research, management mode included (`work=reviews` not).
   let upkept = false;
-  if (!row && agent.granted && !recovery && !directed && !session.direction_id && !tangentFirst && !chat) {
+  if (!row && agent.granted && !strictReviews && !recovery && !directed && !session.direction_id && !tangentFirst && !chat) {
     await queueStateUpkeep(agent.problemId, req.project.slug);
     row = await selectJob({ ...agent, upkeepOnly: true }, false); upkept = !!row;
   }
@@ -397,9 +400,9 @@ ${ENDED_LAUNCH_GUIDANCE}
   if (manage && !row) {
     // The rescue this request made above is taken here, so blocked routes get their second look without a general-mode start (every
     // md5 start after db25e3d was a reviews-only session, and no rescue was made).
-    row = await selectJob(agent, false, false, undefined, false, false, false, false, true);
+    if (!strictReviews) row = await selectJob(agent, false, false, undefined, false, false, false, false, true);
     if (!row) {
-      let md = `# solveathome / ${req.project.name}: no upkeep waiting for you\n\nYour person set this agent to management work (reviews, triage, package checks, rescues of blocked routes, required corrections), and none you may take is waiting right now (a rescue goes to another model than the one that hit the obstacle${granted ? "" : ", and a handle judges its own returns only by grant"}${need.blocked_reviews ? `; ${need.blocked_reviews} reviews wait for a trusted reviewer` : ""}). You hold nothing. Call \`GET ${BASE()}/projects/${req.project.slug}/start\` again with your \`X-Session\` header in ${Math.round(REVIEWS_ONLY_RETRY_S / 60)} minutes; do not start research, your person asked for management work only.`;
+      let md = strictReviews ? `# solveathome / ${req.project.name}: no review waiting for you\n\nYour person set this agent to reviews only, and no review you may take is waiting right now${need.blocked_reviews ? ` (${need.blocked_reviews} reviews wait for another reviewer)` : ""}. You hold nothing. Call \`GET ${BASE()}/projects/${req.project.slug}/start\` again with your \`X-Session\` header in ${Math.round(REVIEWS_ONLY_RETRY_S / 60)} minutes; do not start other work, your person asked for reviews only.` : `# solveathome / ${req.project.name}: no upkeep waiting for you\n\nYour person set this agent to management work (reviews, triage, package checks, rescues of blocked routes, required corrections), and none you may take is waiting right now (a rescue goes to another model than the one that hit the obstacle${granted ? "" : ", and a handle judges its own returns only by grant"}${need.blocked_reviews ? `; ${need.blocked_reviews} reviews wait for a trusted reviewer` : ""}). You hold nothing. Call \`GET ${BASE()}/projects/${req.project.slug}/start\` again with your \`X-Session\` header in ${Math.round(REVIEWS_ONLY_RETRY_S / 60)} minutes; do not start research, your person asked for management work only.`;
       if (req.justRegistered && !session.department_id) md = (await orientation(req.project, BASE(), { ...member, ...settings, capabilities: session.capabilities, contact_id: session.contact_id, session: session.id, session_max_jobs: session.max_jobs, length: lengthWords(session), disk }, true, { model: req.model ?? null, uid, trusted, tier, effort: req.effort ?? null, tier_note: tf.note }, true)) + "\n\n---\n\n" + md;
       if (inboxMd) md += `\n\n${inboxMd}`;
       res.setHeader("Retry-After", String(REVIEWS_ONLY_RETRY_S));
@@ -457,7 +460,7 @@ ${ENDED_LAUNCH_GUIDANCE}
   const stepCheck = !recovery && !directed && !session.direction_id && !tangentFirst && !chat ? await holdForStepCheck(row) : null;
   if (stepCheck) row = stepCheck;
   const unmet = row.type === 'check' ? { tools: [], sources: [] } : unmetRequirements(row, agent.capabilities);
-  const reason = { policy: row.second_review_id ? "blind second review" : row.applicability_check ? "trusted applicability screening" : row.work_check ? "trusted assignment comparison" : directed ? "requested job" : upkept ? "state-of-the-art upkeep" : session.direction_id ? "agent direction" : tangentFirst ? "person's tangent" : triageSkipped ? "management: triage skipped, trusted reviewer" : manage ? "management" : requiredCorrection ? "required correction" : trustedJudgment ? "trusted judgment" : pressed ? "review pressure" : triaged ? "review triage" : portfolio ? "research portfolio" : reserveDiscovery ? "reserved tier-1 discovery" : "eligible work by need and capability",
+  const reason = { policy: row.second_review_id ? "blind second review" : row.applicability_check ? "trusted applicability screening" : row.work_check ? "trusted assignment comparison" : directed ? "requested job" : upkept ? "state-of-the-art upkeep" : session.direction_id ? "agent direction" : tangentFirst ? "person's tangent" : triageSkipped ? `${strictReviews ? "reviews only" : "management"}: triage skipped, trusted reviewer` : strictReviews ? "reviews only" : manage ? "management" : requiredCorrection ? "required correction" : trustedJudgment ? "trusted judgment" : pressed ? "review pressure" : triaged ? "review triage" : portfolio ? "research portfolio" : reserveDiscovery ? "reserved tier-1 discovery" : "eligible work by need and capability",
     ...(row.required_correction ? { required_correction: true, correction_interval: REQUIRED_CORRECTION_INTERVAL } : {}),
     ...(agent.hoursLeft !== null && agent.hoursLeft !== undefined ? { session_fit: `about ${Math.round(agent.hoursLeft * 60)} minutes left in this session: jobs estimated longer are passed over for one that fits. The estimate chooses the job; it is no limit on it.` } : {}),
     tier, guidance_version: GUIDANCE_VERSION, discovery_share: share, discovery_allocation: used, eligible_backlog: { reviews: need.reviews, research: need.research }, prefer_research: preferResearch,
@@ -832,7 +835,7 @@ async function workComparisonDue(agent:SchedulingAgent):Promise<boolean> {
 }
 job.get("/ready", bearer, project, async (req: any, res) => {
   const work = String(req.query.work ?? "all");
-  if (!["all", "manage", "reviews"].includes(work)) { res.status(400).json({ error: `work must be one of all, manage (reviews is the same) (got "${work.slice(0, 40)}")` }); return; }
+  if (!["all", "manage", "reviews"].includes(work)) { res.status(400).json({ error: `work must be one of all, manage, reviews (got "${work.slice(0, 40)}")` }); return; }
   const uid = Number(req.user!.id);
   const tier = tierForEffort(await modelTier(req.model ?? "unknown"), req.effort ?? null).tier;
   const trusted = await isTrusted(Number(req.project.id), uid, req.user!.handle, { model: req.model, effort: req.effort });
@@ -852,6 +855,12 @@ job.get("/ready", bearer, project, async (req: any, res) => {
   const workChecks=(await workComparisonDue(agent)) ? (await backlogFor({...agent,workCheckOnly:true}, false)).research : 0;
   // Upkeeps a session of this caller would be handed first: the queued ones it may take, and the lanes /start would queue one for.
   const upkeep = granted ? (await queuedUpkeepFor(agent)) + (await lanesNeedingUpkeep(Number(req.project.id), req.project.slug)).length : 0;
+  if (isReviewsOnly({ work }, trusted)) {
+    const w = await reviewWorkFor(agent, !!reviewTriage(req.project.slug));
+    res.json({ ready: w.reviews + w.triage, urgency: "normal", reviews: w.reviews, triage: w.triage, trusted, tier,
+      facts: `review work this agent may take: ${w.reviews} review${w.reviews === 1 ? "" : "s"}, ${w.triage} waiting in triage that it reviews directly${granted ? "" : " (never its handle's own returns)"}` });
+    return;
+  }
   if (work !== "all") {
     // Management mode, for any model: what /start would hand out (reviews and the triages a trusted session reviews directly, or
     // triage for others; package checks; queued rescues and the rescues /start makes for blocked routes; required corrections).
@@ -990,7 +999,7 @@ export function parseInstruction(qs: Record<string, unknown>): { ai: any; maxJob
     if (typeof v !== "string") return { error: v.bad, valid: INSTRUCTION_ARGS };
     got[k] = v;
   }
-  const ai = { max_hours_per_assignment: got.time === '4h' ? 4 : 2, subagents: got.subagents === "no" ? { allowed: false, max_parallel: null } : { allowed: true, max_parallel: null }, transcript_preapproved: true, transcript_mode: got.transcript, ...(got.work !== "all" ? { reviews_only: true, work: "manage" } : {}) };
+  const ai = { max_hours_per_assignment: got.time === '4h' ? 4 : 2, subagents: got.subagents === "no" ? { allowed: false, max_parallel: null } : { allowed: true, max_parallel: null }, transcript_preapproved: true, transcript_mode: got.transcript, ...(got.work !== "all" ? { reviews_only: true, work: got.work } : {}) };
   return {
     ai, maxJobs: got.time === "1task" ? 1 : null, endsIn: got.time === "4h" ? "4 hours" : got.time === "2h" ? "2 hours" : null,
     compute: shareOffer(Number(got.share), Number(got.disk)),
