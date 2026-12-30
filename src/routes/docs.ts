@@ -74,6 +74,10 @@ function crumbsFor(slug: string, rel: string, edition: Edition = "docs"): string
   return out.join(" / ");
 }
 
+function heldBack(slug: string, edition: Edition, path: string): boolean {
+  const root = edition === "seed" ? join(SEED, slug) : docsRoot(slug), abs = safePath(root, path);
+  return !!abs && existsSync(abs) && statSync(abs).isFile() && !publishedDocument(root, path, readPublication(root));
+}
 async function renderMarkdown(src: string, slug: string, rel: string, edition: Edition = "docs"): Promise<{ html: string; ledger: Record<string, string> | null; title: string }> {
   const pages = edition === "seed" ? new Map<string, string>() : await paperPages(slug);   // the seed links stay inside the seed
   const ledger: Record<string, string> = {};
@@ -88,7 +92,13 @@ async function renderMarkdown(src: string, slug: string, rel: string, edition: E
   const linkFn = renderer.link.bind(renderer);
   renderer.link = ({ href, title, tokens }: any) => {
     let h = String(href ?? "");
-    if (!/^(?:[a-z]+:|\/|#)/i.test(h)) { const rel = posix.normalize(posix.join(dir === "." ? "" : dir, h)).replace(/^\/+/, ""); h = pages.get(rel) ?? base + rel; }
+    if (!/^(?:[a-z]+:|\/|#)/i.test(h)) {
+      const rel = posix.normalize(posix.join(dir === "." ? "" : dir, h)).replace(/^\/+/, "");
+      // A file that is here but outside the published portfolio (PUBLICATION.json) answers 404: its name stays, the dead link does not.
+      const path = rel.split("#")[0];
+      if (!pages.has(rel) && heldBack(slug, edition, path)) return renderer.parser.parseInline(tokens);
+      h = pages.get(rel) ?? base + rel;
+    }
     return linkFn({ href: h, title, tokens } as any);
   };
   const imgFn = renderer.image.bind(renderer);

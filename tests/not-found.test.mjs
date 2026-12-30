@@ -47,3 +47,25 @@ test("the handler answers JSON to a JSON client and leaves a browser its page", 
   assert.deepEqual(real, { ok: true }, "a route that exists is untouched");
   await new Promise((r) => server.close(r));
 });
+
+test("an id that is not an id is a wrong address; a bad cast of our own is still a fault", async () => {
+  const { badPathId } = await import("../src/lib/not-found.ts");
+  const cast = (v) => ({ code: "22P02", message: `invalid input syntax for type bigint: "${v}"` });
+  assert.ok(badPathId(cast("-r(d)"), "/projects/twin-primes/return/-r(d)"));
+  assert.ok(badPathId({ code: "22003", message: 'value "99999999999999999999" is out of range for type bigint' }, "/projects/twin-primes/return/99999999999999999999?json=1"));
+  assert.ok(!badPathId(cast("zz"), "/projects/twin-primes/return/5"));
+  assert.ok(!badPathId(new Error("boom"), "/projects/twin-primes/return/t"));
+});
+
+test("/healthz/join fails on the second failed agent request in the window, never on a page", async () => {
+  const { recordJoin, joinHealth, WINDOW_MS } = await import("../src/lib/join-health.ts");
+  const now = Date.now();
+  recordJoin("/projects/twin-primes/start", 500, 15_000, now);
+  recordJoin("/projects/twin-primes/board", 500, 5, now);
+  recordJoin("/projects/twin-primes/result", 422, 5, now);
+  assert.equal(joinHealth(now).ok, true);
+  recordJoin("/projects/twin-primes/run/context", 500, 15_000, now);
+  assert.equal(joinHealth(now).ok, false);
+  assert.equal(joinHealth(now).steps.start.slowest_ms, 15_000);
+  assert.equal(joinHealth(now + WINDOW_MS).ok, true);
+});

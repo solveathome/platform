@@ -67,3 +67,10 @@ test("linkedText: project text keeps its [label](href) links and escapes the res
   assert.equal(linkedText('[a"b](/p?q="1")'), '<a href="/p?q=&quot;1&quot;">a&quot;b</a>');
   assert.equal(linkedText(undefined), "");
 });
+
+test("notation in contributors' text is not a link to nowhere; real destinations still are", async () => {
+  await import("../src/lib/markdown.ts");
+  const { marked } = await import("marked");
+  assert.equal(marked.parse("E[x](t) and [N](-r(d))").trim(), "<p>E[x](t) and [N](-r(d))</p>");
+  assert.equal(marked.parse("[a](/files/1) [b](#f) [c](notes.md)").trim(), '<p><a href="/files/1">a</a> <a href="#f">b</a> c</p>');
+});

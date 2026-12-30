@@ -42,11 +42,13 @@ export function assignmentMutation(handler: (req: any, res: any) => Promise<void
   return async (req: any, res, next) => {
     const json = res.json, send = res.send;
     let response: { kind: "json" | "send"; body: any } | undefined;
+    let held = 0;   // when this request got the project's lock: every other request of the project waits while one holds it
     res.json = ((body: any) => { response = { kind: "json", body }; return res; }) as any;
     res.send = ((body: any) => { response = { kind: "send", body }; return res; }) as any;
     try {
       try {
         await projectTransaction(req.project.id, async () => {
+          held = Date.now();
           const xs = String(req.header("x-session") ?? "").trim();
           if (xs) {
             const s = await one(`SELECT * FROM sessions WHERE id = $1 AND user_id = $2 AND problem_id = $3`, [xs, req.user.id, req.project.id]);
@@ -164,6 +166,10 @@ export function assignmentMutation(handler: (req: any, res: any) => Promise<void
       if (response) { if (response.kind === "json") res.json(response.body); else res.send(response.body); }
       else next();
     } catch (error) { res.json = json; res.send = send; next(error); }
+    finally {
+      const ms = held ? Date.now() - held : 0;
+      if (ms > 5_000) console.warn(`project lock held ${(ms / 1000).toFixed(1)} s by ${req.method} ${String(req.originalUrl).split("?")[0]}`);
+    }
   };
 }
 
