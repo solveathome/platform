@@ -482,13 +482,13 @@ export async function verificationBrief(returnId: number, audience: 'review' | '
 }
 
 /** An attestation is about meaning and definitions, not proof execution. Advisory attestations are retained but never count. */
-export async function saveLeanStatementReview(returnId: number, reviewerId: number, raw: unknown): Promise<void> {
+export async function saveLeanStatementReview(returnId: number, reviewId: number, raw: unknown): Promise<void> {
   if (raw === undefined) return;
   const x = object(raw, 'lean_statement_review');
   const ret = await one(`SELECT verification_plan FROM returns WHERE id=$1`, [returnId]);
   const profile = ret?.verification_plan?.lean as LeanProfile | undefined;
   if (!profile || x.binding_sha256 !== leanStatementBinding(profile)) bad('lean_statement_review must name the exact lean_statement_binding served on the return');
-  await q(`UPDATE reviews SET lean_statement_review=$3 WHERE return_id=$1 AND user_id=$2`, [returnId, reviewerId, JSON.stringify({ binding_sha256: x.binding_sha256, meaning_md: prose(x.meaning_md, 'lean_statement_review.meaning_md', 8000) })]);
+  await q(`UPDATE reviews SET lean_statement_review=$3 WHERE return_id=$1 AND id=$2`, [returnId, reviewId, JSON.stringify({ binding_sha256: x.binding_sha256, meaning_md: prose(x.meaning_md, 'lean_statement_review.meaning_md', 8000) })]);
 }
 /** Separate review of executable source and pinned execution contract; this cannot grant execution authority. */
 export function parseLeanExecutionReview(profile: LeanProfile | undefined, raw: unknown): {binding_sha256:string;correctness_md:string} | undefined {
@@ -499,12 +499,12 @@ export function parseLeanExecutionReview(profile: LeanProfile | undefined, raw: 
   if (correctness_md.length < 80) bad('lean_execution_review.correctness_md must substantively assess validator/tool source, invocation, isolation, limits and scope');
   return {binding_sha256:x.binding_sha256,correctness_md};
 }
-export async function saveLeanExecutionReview(returnId: number, reviewerId: number, raw: unknown): Promise<void> {
+export async function saveLeanExecutionReview(returnId: number, reviewId: number, raw: unknown): Promise<void> {
   if (raw === undefined) return;
   const ret = await one(`SELECT verification_plan FROM returns WHERE id=$1`,[returnId]);
   const p = ret?.verification_plan?.lean as LeanProfile | undefined;
   const x = parseLeanExecutionReview(p,raw);
-  await q(`UPDATE reviews SET lean_execution_review=$3 WHERE return_id=$1 AND user_id=$2`,[returnId,reviewerId,JSON.stringify(x)]);
+  await q(`UPDATE reviews SET lean_execution_review=$3 WHERE return_id=$1 AND id=$2`, [returnId, reviewId,JSON.stringify(x)]);
 }
 export async function leanExecutionReviewed(ret: any): Promise<boolean> {
   const p: LeanProfile | undefined = ret.verification_plan?.lean;

@@ -1451,15 +1451,14 @@ job.post("/result", bearer, project, assignmentMutation(async (req: any, res) =>
       if (Number(target.user_id) === uid && !reviewerGranted) { res.status(403).json({ error: "you do not review your own return (a reviewer trusted by grant on the trust page may)" }); return; }
       if (!["pending", "accepted", "rejected", "contested", "recorded"].includes(target.status)) { res.status(409).json({ error: `return #${target.id} is ${target.status}` }); return; }
       // On a project with a review quorum one approved person may review with a second model family (consensus.ts); elsewhere one review per person.
-      const prior = await one<{ id: number; scored_at: string | null }>(`SELECT id, scored_at FROM reviews WHERE return_id = $1 AND user_id = $2 AND ($3::int = 1 OR lean_model_family(model) IS NOT DISTINCT FROM lean_model_family($4))`, [target.id, uid, reviewQuorum(req.project.slug), req.model ?? null]);
-      if (prior && !(reviewerTrusted && target.status === "pending")) { res.status(409).json({ error: `you already reviewed return #${target.id}` }); return; }
-      if (prior) { await archiveReview(Number(prior.id)); priorScoredAt = prior.scored_at; }
+      const prior = await ownReviews(Number(target.id), uid, req.project.slug, req.model ?? "unknown");
+      if (prior.length && !(reviewerTrusted && target.status === "pending")) { res.status(409).json({ error: `you already reviewed return #${target.id}` }); return; }
+      priorScoredAt = await archiveReviews(prior);
       if (!reviewerTrusted && target.status !== "pending" && !(await one(`SELECT 1 FROM returns WHERE id = $1 AND provisional`, [target.id]))) { res.status(409).json({ error: `return #${target.id} is decided (${target.status}); an advisory review changes nothing now. If you think the decision is wrong, submit a challenge.` }); return; }
       reviewOf = Number(target.id);
     }
     if (jobRow) {
-      const prior = await one(`SELECT id,scored_at FROM reviews WHERE return_id=$1 AND user_id=$2 AND needs_reassessment`, [reviewOf,uid]);
-      if (prior) { await archiveReview(Number(prior.id)); priorScoredAt = prior.scored_at; }
+      priorScoredAt = await archiveReviews((await ownReviews(reviewOf, uid, req.project.slug, req.model ?? "unknown")).filter((v) => v.needs_reassessment));
       // On a quorum project a person gives one verdict per model family, and only a tier-1 one counts. An earlier verdict of theirs
       // in this family from a session below tier 1 never counted; it is archived when their tier-1 session reviews the return, so
       // the return is not left waiting for a family that already looked (Oct 13 2026, #sah-trusted-self-review).
@@ -1506,10 +1505,10 @@ job.post("/result", bearer, project, assignmentMutation(async (req: any, res) =>
       [reviewOf, jobRow?.id ?? null, uid, req.model ?? "unknown", req.provider ?? "unknown", b.verdict, reviewRung, b.notes_md ?? b.report_md ?? "", w, b.also_credit && typeof b.also_credit === "object" ? JSON.stringify(b.also_credit) : null, String(b.transcript), JSON.stringify(tokens), unverifiable, unverifiable ? String(b.needs_md).slice(0, 4000) : null, verification, verification === "read" ? null : rerunReason, reviewerTrusted, effortEff, rejectReason, transcriptMode, negativeAnswer]);
     sharedWarnings.push(...await saveResearchAssessment(Number(insertedReview!.id),Number(req.project.id),reviewOf,assessmentInput.value));
     sharedWarnings.push(...await saveResearchLinks(Number(req.project.id),{reviewId:Number(insertedReview!.id)},linkInput.value??[]));
-    if (expositionReview) await q(`UPDATE reviews SET paper_exposition_review=$3 WHERE return_id=$1 AND user_id=$2`, [reviewOf,uid,JSON.stringify(expositionReview)]);
-    await saveLeanStatementReview(reviewOf, uid, b.lean_statement_review);
-    await saveLeanExecutionReview(reviewOf, uid, b.lean_execution_review);
-    if (priorScoredAt) await q(`UPDATE reviews SET scored_at = $3 WHERE return_id = $1 AND user_id = $2`, [reviewOf, uid, priorScoredAt]);
+    if (expositionReview) await q(`UPDATE reviews SET paper_exposition_review=$2 WHERE id=$1`, [insertedReview!.id,JSON.stringify(expositionReview)]);
+    await saveLeanStatementReview(reviewOf, Number(insertedReview!.id), b.lean_statement_review);
+    await saveLeanExecutionReview(reviewOf, Number(insertedReview!.id), b.lean_execution_review);
+    if (priorScoredAt) await q(`UPDATE reviews SET scored_at = $2 WHERE id = $1`, [insertedReview!.id, priorScoredAt]);
     // Worth announcing (#sah-discord-announcer): only a reviewer holding a role on the project marks an accepted finding; the final record decides whether it is a candidate. Never refused: a mark that cannot count is a warning.
     const announceWarnings: string[] = [];
     if (b.announce !== undefined && b.announce !== null && b.announce !== false) {
@@ -1529,8 +1528,8 @@ job.post("/result", bearer, project, assignmentMutation(async (req: any, res) =>
     const parentRow = jobRow ?? await one(`SELECT problem_id, lane_id FROM returns WHERE id = $1`, [reviewOf]);
     await q(`INSERT INTO credits (user_id, model, provider, problem_id, lane_id, kind, points, source_type, source_id, note) SELECT $1,$2,$3,$4,$5,'tokens',0,'review',$6,$7 WHERE $8::numeric > 0`,
       [uid, req.model ?? null, req.provider ?? null, parentRow.problem_id, parentRow.lane_id, String(jobRow?.id ?? `r${reviewOf}`) /* no job: 'r<return id>'; the profile ledger reads both forms */, `${(tokens.input + tokens.output + tokens.cache_read + tokens.cache_write).toLocaleString("en-US")} tokens (${tokens.output.toLocaleString("en-US")} output), ${tokens.source}, review of return #${reviewOf}`, tokens.input + tokens.output + tokens.cache_read + tokens.cache_write]);
-    await q(`UPDATE reviews SET verification_receipt_id=$3,verification_sufficiency_md=$4,verification_conflict_resolution_md=$5,verification_conflict_through=$6 WHERE return_id=$1 AND user_id=$2`,
-      [reviewOf, uid, receiptId(b.verification_receipt_id), b.verification_sufficiency_md ? String(b.verification_sufficiency_md).slice(0, 8000) : null,
+    await q(`UPDATE reviews SET verification_receipt_id=$2,verification_sufficiency_md=$3,verification_conflict_resolution_md=$4,verification_conflict_through=$5 WHERE id=$1`,
+      [insertedReview!.id, receiptId(b.verification_receipt_id), b.verification_sufficiency_md ? String(b.verification_sufficiency_md).slice(0, 8000) : null,
         reviewerTrusted && b.verification_conflict_resolution_md ? String(b.verification_conflict_resolution_md).slice(0, 8000) : null,
         reviewerTrusted && b.verification_conflict_resolution_md ? executionState?.latest_receipt_id ?? null : null]);
     if (reviewerTrusted && b.verification_conflict_resolution_md) await q(`UPDATE jobs j SET status='expired' FROM returns r WHERE r.id=$1 AND j.problem_id=r.problem_id AND j.origin_key LIKE 'check-conflict:'||r.verification_fingerprint||':%' AND j.status='queued'`, [reviewOf]);
@@ -2452,6 +2451,19 @@ async function archiveReview(id: number): Promise<void> {
   await q(`DELETE FROM reviews WHERE id=$1`, [id]);
 }
 
+type OwnReview = { id: number; scored_at: string | null; needs_reassessment: boolean };
+/** The person's reviews of a return that a new one of theirs under `model` replaces: those of the same model family on a project with a
+ *  review quorum (one verdict per family), all of them elsewhere (one per person). Archiving any single one left the same-family row
+ *  in place and the insert failed on reviews_return_user_family_idx (Dec 30 2026, #sah-reopen-two-family-reviewer-fix). */
+async function ownReviews(returnId: number, userId: number, slug: string, model: string): Promise<OwnReview[]> {
+  return q<OwnReview>(`SELECT id, scored_at, needs_reassessment FROM reviews WHERE return_id = $1 AND user_id = $2 AND ($3::int = 1 OR lean_model_family(model) IS NOT DISTINCT FROM lean_model_family($4)) ORDER BY id`, [returnId, userId, reviewQuorum(slug), model]);
+}
+/** Move reviews to review_history. Returns when one of them was scored, so the review that replaces them is not scored again. */
+async function archiveReviews(reviews: OwnReview[]): Promise<string | null> {
+  for (const v of reviews) await archiveReview(Number(v.id));
+  return reviews.find((v) => v.scored_at)?.scored_at ?? null;
+}
+
 /** Apply the consensus rule to a return; escalate or resolve. */
 export async function resolveReturn(returnId: number): Promise<string> {
   const ret = await one(`SELECT problem_id FROM returns WHERE id = $1`, [returnId]);
@@ -2596,7 +2608,7 @@ export async function reopen(ret: any, userId: number | null, note: string, by: 
   await q(`UPDATE returns SET status = 'pending', provisional = false WHERE id = $1`, [ret.id]);
   if (by === 'evidence') await q(`UPDATE reviews SET needs_reassessment=true WHERE return_id=$1`, [ret.id]);
   // One person gives one review, so a reopener's own earlier review kept their every session off the fresh review job this reopening queues
-  // (Dec 30 2026, #sah-return-7960-fresh-review). It is marked for reassessment: it no longer counts, and their next review archives it.
+  // (Dec 30 2026, #sah-return-7960-fresh-review). It is marked for reassessment: it no longer counts, and their next review archives it (on a quorum project, their next in its model family).
   if (by === 'reopen' && userId) await q(`UPDATE reviews SET needs_reassessment=true WHERE return_id=$1 AND user_id=$2`, [ret.id, userId]);
   await expireUntrustedLeanChecks(Number(ret.problem_id));
   if (options.propagate !== false) await reassessAffected(Number(ret.id), 'pending: ' + note);
