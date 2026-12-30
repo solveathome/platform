@@ -153,6 +153,12 @@ export function unmetRequirements(row: { required_tools?: string[] | null; requi
 
 /** The tier a review of return `pr` asks for: composeReviewBrief's reviewTier (job.ts), for a triage that would become that review. */
 const REVIEW_TIER_SQL = `(CASE WHEN pr.verification_plan IS NOT NULL THEN 1 WHEN pr.type IN ('break','measure','formalize') THEN 99 WHEN pr.type = 'source' THEN 2 ELSE 1 END)`;
+/** One return per job, looked up by primary key. OFFSET 0 is a planner fence, not a limit: it makes Postgres plan the lookup on its own.
+ * Inlined, the lookup competes inside a query whose estimated cost the deferral clause puts in the millions, and Postgres treats plans
+ * within 1% of each other as equal: it scanned all of `returns`, `assignment_attempts` and `sessions` once per queued job, and on
+ * Dec 30 2026 /start ran past the 15 s statement timeout for every session that reached the research portfolio. The NOT EXISTS lookups
+ * below and `deferralEligibility` carry the same fence for the same reason. */
+const returnJoin = (alias: string, on: string): string => `LEFT JOIN LATERAL (SELECT * FROM returns x WHERE ${on} OFFSET 0) ${alias} ON true`;
 /** Shared predicates: the backlog and selection must count exactly the same eligible work. */
 function eligibility(a: SchedulingAgent, omitCompute = false, sameKindOnly = false, filterJob = true) {
   const values: any[] = [];
@@ -174,7 +180,7 @@ function eligibility(a: SchedulingAgent, omitCompute = false, sameKindOnly = fal
     ["this generated index awaits its co-origin source corrections", a.jobId || a.directionId ? 'true' : INDEX_PREREQUISITES_SQL],
     ["it needs its named person or agent; see the job's handoff requirements", a.jobId || a.directionId ? 'true' : HANDOFF_ELIGIBILITY_SQL],
     ["this session released it before", `j.last_released_session IS DISTINCT FROM ${sid}::text`],
-    ["this session released or cancelled an attempt on it before", `NOT EXISTS (SELECT 1 FROM assignment_attempts old WHERE old.job_id = j.id AND old.session_id = ${sid} AND old.status IN ('released','cancelled'))`],
+    ["this session released or cancelled an attempt on it before", `NOT EXISTS (SELECT 1 FROM assignment_attempts old WHERE old.job_id = j.id AND old.session_id = ${sid} AND old.status IN ('released','cancelled') OFFSET 0)`],
     ["it is outside the lane this session was registered for", `(${p(a.lane)}::text IS NULL OR l.slug = $${values.length})`],
     ["an applicability screening needs a current scientific source, another model family and a grant for own-handle judgment", `(j.applicability_check IS NULL OR EXISTS(SELECT 1 FROM returns source WHERE source.id=j.research_source_return_id AND source.problem_id=j.problem_id AND source.status='accepted' AND NOT source.provisional AND (source.user_id<>${uid} OR ${p(a.granted)}::boolean) AND lean_model_family(source.model) IS DISTINCT FROM lean_model_family(${model}::text)))`],
     ["it asks for another model than yours", `(j.avoid_model IS NULL OR j.avoid_model IS DISTINCT FROM ${model}::text)`],
@@ -196,8 +202,8 @@ function eligibility(a: SchedulingAgent, omitCompute = false, sameKindOnly = fal
     // waiting selects a triage under the review rules (its own handle's return only by grant) only to
     // turn it into its review: a trusted session never triages (Sep 28 2026, #mba-sah-bot-feedback-fixes-skip-triage).
     ["it is a triage: a trusted session never triages, nobody triages a return twice, and a run of four first reads goes to research", `(j.type <> 'triage' OR ((${fallback}::boolean OR (NOT ${p(a.trusted)}::boolean AND ${p(a.reviewStreak < 4)}::boolean)) AND NOT EXISTS (SELECT 1 FROM triages t WHERE t.return_id = j.parent_return_id AND t.user_id = ${uid})))`],
-    ["you already reviewed this return" + (reviewQuorum(a.slug) > 1 ? " with this model family" : ""), `NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.return_id = j.parent_return_id AND rv.user_id = ${uid} AND NOT rv.needs_reassessment${reviewQuorum(a.slug) > 1 ? ` AND lean_model_family(rv.model) IS NOT DISTINCT FROM lean_model_family(${p(a.model)}) AND (lean_tier1(rv.model, rv.effort) OR ${tier} <> 1)` : ""})`],
-    ["you already hold another job on this return", `NOT EXISTS (SELECT 1 FROM jobs j2 WHERE j2.parent_return_id = j.parent_return_id AND j2.id <> j.id AND j2.assigned_to = ${uid} AND j2.status = 'assigned')`],
+    ["you already reviewed this return" + (reviewQuorum(a.slug) > 1 ? " with this model family" : ""), `NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.return_id = j.parent_return_id AND rv.user_id = ${uid} AND NOT rv.needs_reassessment${reviewQuorum(a.slug) > 1 ? ` AND lean_model_family(rv.model) IS NOT DISTINCT FROM lean_model_family(${p(a.model)}) AND (lean_tier1(rv.model, rv.effort) OR ${tier} <> 1)` : ""} OFFSET 0)`],
+    ["you already hold another job on this return", `NOT EXISTS (SELECT 1 FROM jobs j2 WHERE j2.parent_return_id = j.parent_return_id AND j2.id <> j.id AND j2.assigned_to = ${uid} AND j2.status = 'assigned' OFFSET 0)`],
     // A trusted reviewer may review a return of its own model or family (Chris, Oct 13 2026, #sah-trusted-self-review: "trusted reviewers
     // may self review ... trusted reviewers are TRUSTED"): with the two-family quorum and the old exclusion, a return written by one of
     // the two trusted families could never get its second verdict. A first read by a session that is not trusted stays off its own
@@ -227,7 +233,7 @@ function eligibility(a: SchedulingAgent, omitCompute = false, sameKindOnly = fal
     `(coalesce(j.compute_hint->>'mathlib_cache','false') IN ('false','0','') OR ${p(a.disk)} >= 10)`,
     `coalesce((j.compute_hint->>'disk_gb')::numeric,0) <= ${p(a.disk)}`,
   ].join(" AND ")]; labeled.push(compute); clauses.push(compute[1]); }
-  return { values, p, labeled, where: clauses.join("\n AND "), joins: `FROM jobs j LEFT JOIN lanes l ON l.id = j.lane_id LEFT JOIN returns pr ON pr.id = j.parent_return_id LEFT JOIN returns er ON er.id=j.evidence_return_id LEFT JOIN model_tiers amt ON amt.model = pr.model LEFT JOIN returns research_source ON research_source.id=j.research_source_return_id AND research_source.problem_id=j.problem_id` };
+  return { values, p, labeled, where: clauses.join("\n AND "), joins: `FROM jobs j LEFT JOIN lanes l ON l.id = j.lane_id ${returnJoin('pr', 'x.id = j.parent_return_id')} ${returnJoin('er', 'x.id = j.evidence_return_id')} LEFT JOIN model_tiers amt ON amt.model = pr.model ${returnJoin('research_source', 'x.id = j.research_source_return_id AND x.problem_id = j.problem_id')}` };
 }
 
 /**

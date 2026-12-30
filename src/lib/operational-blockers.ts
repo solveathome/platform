@@ -100,7 +100,7 @@ export async function recordDeferral(job: any, deferral: ReturnType<typeof parse
 /** A new session in the same department reuses the checkpoint until sources, task or actual controls change.
  * Explicit human job/direction choices bypass this investment policy, never ownership/trust checks. */
 export function deferralEligibility(sid: string) {
-  return `NOT EXISTS (SELECT 1 FROM assignment_deferrals d JOIN sessions current ON current.id=${sid}
+  return `NOT EXISTS (SELECT 1 FROM assignment_deferrals d JOIN (SELECT * FROM sessions WHERE id=${sid} OFFSET 0) current ON true
     WHERE d.job_id=j.id AND d.user_id=current.user_id AND d.department_id IS NOT DISTINCT FROM current.department_id
     AND CASE WHEN d.task_job_fingerprint IS NOT NULL THEN d.task_job_fingerprint=${TASK_JOB_FIT_SQL}
       ELSE d.job_fingerprint=${JOB_FIT_SQL} END
