@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import { ROOT } from "./paths.js";
 import { q } from "../db/index.js";
+import { readPublication, type Publication } from "./document-publication.js";
 
 let paperCache: { at: number; slug: string; map: Map<string, string> } | null = null;
 /** Mirror path of a registered paper -> its paper page. */
@@ -21,9 +22,17 @@ const REPOS = process.env.DOCS_DIR ?? join(ROOT, "data", "repos");
 const PATH_RE = /(?<![\w/.-])((?:\.\.\/|\.\/)?(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:md|js|mjs|ts|py|lean|json|jsonl|txt|csv|tsv|sh|tex|bib|log|yaml|yml))(?![\w/.-])/g;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
+const admitted = new Map<string, { at: number; files: Publication["files"] | null }>();
+/** The files the document server serves (PUBLICATION.json); it answers 404 for any other file of the mirror, so none of those is linked. */
+function served(slug: string, rel: string): boolean {
+  let known = admitted.get(slug);
+  if (!known || Date.now() - known.at > 60_000) { known = { at: Date.now(), files: readPublication(join(REPOS, slug))?.files ?? null }; admitted.set(slug, known); }
+  return !known.files || Object.hasOwn(known.files, rel);
+}
+
 function resolve(slug: string, baseDir: string, ref: string): string | null {
   const candidates = ref.startsWith("./") || ref.startsWith("../") || !ref.includes("/") ? [posix.normalize(posix.join(baseDir, ref))] : [ref, posix.normalize(posix.join(baseDir, ref))];
-  for (const c of candidates) { const rel = c.replace(/^\/+/, ""); if (!rel.split("/").includes("..") && existsSync(join(REPOS, slug, rel))) return rel; }
+  for (const c of candidates) { const rel = c.replace(/^\/+/, ""); if (!rel.split("/").includes("..") && existsSync(join(REPOS, slug, rel)) && served(slug, rel)) return rel; }
   return null;
 }
 
