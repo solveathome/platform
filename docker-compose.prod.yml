@@ -45,6 +45,9 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: solveathome-postgres
+    # 1 GB of shared buffers instead of the image's default 128 MB, for a database of about 3 GB (Chris, Dec 30 2026). A deploy never
+    # recreates this container: a changed value is applied by hand with `up -d --no-deps postgres`, a restart of a few seconds.
+    command: ["postgres", "-c", "shared_buffers=1GB"]
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       # only read when the volume is empty (a first start): the deploy keeps it out of .env, so pass it once by hand then
