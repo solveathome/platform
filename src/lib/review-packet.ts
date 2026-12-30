@@ -17,7 +17,7 @@ import { currentText, docsRoot, overlayPath } from "./revisions.js";
 import { leanModelFamily } from "./model-id.js";
 import { verificationRuns } from "./verification.js";
 
-export const REVIEW_PACKET_VERSION = 1;
+export const REVIEW_PACKET_VERSION = 2; // 2: a broken side statement is a note, not a rejection (openai)
 export const PACKET_LIMITS = { file: 2_000_000, total: 10_000_000, cited: 12, files: 40, documents: 40 };
 
 /** Instructions per model family (families read the same task differently; one shared prompt fits none of them). The scientific rules
@@ -32,6 +32,8 @@ const ANSWER = `End with one JSON object and nothing else, no code fence. For a 
 
 const FAMILY: Record<string, string> = {
   openai: `Work in this order. 1. List the return's claims, each with the rung its author gives it. 2. For each claim find the step that carries it, in the report, a file or a named document, and check that step yourself: redo the algebra, the constants and the edge cases, and read the code line by line where the claim rests on code. 3. Try to break the weakest claim before you accept it: a counterexample, a missing hypothesis, a range the argument does not cover. 4. Read each cited report for the exact statement the return uses, since a cited heuristic does not carry a proven claim. 5. Give the rung the evidence carries, which may be lower than the author's.
+
+Then decide on what the return is for, not on the weakest sentence in it. Ask what is left when every statement you broke is taken out. When the main result still stands at some rung, that is an accept at that rung: name each false or unsupported statement in notes_md with its correction (and in also_fix when a served document carries it). \`refuted\` is for a return whose main claim fails, or a manuscript whose stated purpose does. Your notes must not say that the main result survives and reject it as refuted.
 
 An accept with no weakness found names in notes_md the step you tried hardest to break and why it holds. Agreement with the author's own summary is not a check.`,
   anthropic: `Check the claims against the evidence once, thoroughly, then decide. Do not redo the investigation, survey neighbouring results or rerun captured work without the reason the brief asks for. Read files in full only when the claim rests on them; search the long ones.`,
