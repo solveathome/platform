@@ -11,6 +11,7 @@ import { JOB_CONTEXT_COLUMNS, JOB_CONTEXT_JOINS, jobPresentation } from "../lib/
 import {parseDeferral, recordDeferral, deferralHistory, deferralBrief} from '../lib/operational-blockers.js';
 import {handoffHistory, handoffBrief, pendingHandoffs} from '../lib/job-handoffs.js';
 import {jobHandoffs} from './job-handoffs.js';
+import {reviewPackets} from './review-packet.js';
 import {correctionPrerequisites,recordCorrectionPrerequisites,correctionPrerequisiteBrief} from '../lib/correction-prerequisites.js';
 import { DEPARTMENT_PROTOCOL, EFFORT_GUIDANCE, FRAMEWORK_GUIDANCE_VERSION } from '../lib/workspace-guidance.js';
 import { creditHtml, creditText, creditByHandle, nameMap } from "../lib/display-name.js";
@@ -83,6 +84,7 @@ const REVIEWS_ONLY_RETRY_S = Math.max(60, Number(process.env.REVIEWS_ONLY_RETRY_
 const MAX_LIVE_SESSIONS = Number(process.env.MAX_LIVE_SESSIONS ?? 16), MAX_HELD_PER_HANDLE = Number(process.env.MAX_HELD_PER_HANDLE ?? 16);
 export const job = Router({ mergeParams: true });
 job.use(jobHandoffs);
+job.use(reviewPackets);
 job.use(departments);
 import { queuePaperExposition, reconcilePaperExpositions, validatePaperExposition, validateExpositionReview, expositionEvidence, expositionReviewGuidance, expositionReviewMatches } from '../lib/paper-exposition.js';
 
