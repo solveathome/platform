@@ -2595,6 +2595,9 @@ export async function reopen(ret: any, userId: number | null, note: string, by: 
   await q(`INSERT INTO return_decisions (return_id, status, final_rung, provisional, by, note, user_id) VALUES ($1,'pending',NULL,false,$2,$3,$4)`, [ret.id, by, note, userId]);
   await q(`UPDATE returns SET status = 'pending', provisional = false WHERE id = $1`, [ret.id]);
   if (by === 'evidence') await q(`UPDATE reviews SET needs_reassessment=true WHERE return_id=$1`, [ret.id]);
+  // One person gives one review, so a reopener's own earlier review kept their every session off the fresh review job this reopening queues
+  // (Dec 30 2026, #sah-return-7960-fresh-review). It is marked for reassessment: it no longer counts, and their next review archives it.
+  if (by === 'reopen' && userId) await q(`UPDATE reviews SET needs_reassessment=true WHERE return_id=$1 AND user_id=$2`, [ret.id, userId]);
   await expireUntrustedLeanChecks(Number(ret.problem_id));
   if (options.propagate !== false) await reassessAffected(Number(ret.id), 'pending: ' + note);
   // A waiting blind second review judged the decision now reopened: it is retired; its draw stays on record (src/lib/second-review.ts).
