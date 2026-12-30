@@ -19,13 +19,17 @@ const USED = `u.usage IN ('counted','reported')`;
 
 /**
  * $1 = problem id. One row per (family, model), one per family (model null) and one for the project (family null), by GROUPING SETS.
+ * The two name functions run once per distinct model: once per return they took 4 of the page's 5 s (30 Dec 2026, 9,000 returns).
  * A model with no known lineage is family 'other' (lean_model_family names the provider lineages; a chat label or "auto" names none).
  */
 export const YIELD_SQL = `
-  WITH u AS (
-    SELECT r.status, r.final_rung, coalesce(lean_model_family(r.model), 'other') AS family, canon_model(r.model) AS model,
+  WITH m AS MATERIALIZED (
+    SELECT d.model AS raw, coalesce(lean_model_family(d.model), 'other') AS family, canon_model(d.model) AS model
+      FROM (SELECT DISTINCT model FROM returns WHERE problem_id = $1) d),
+  u AS (
+    SELECT r.status, r.final_rung, m.family, m.model,
            ${USAGE_STATUS_SQL("r.tokens")} AS usage, ${TOTAL("r.tokens")} AS total, coalesce((r.tokens->>'cache_read')::numeric, 0) AS cache_read
-      FROM returns r WHERE r.problem_id = $1)
+      FROM returns r JOIN m ON m.raw IS NOT DISTINCT FROM r.model WHERE r.problem_id = $1)
   SELECT family, model, grouping(family) = 1 AS project_total,
          count(*)::int AS returns,
          count(*) FILTER (WHERE ${USED})::int AS with_usage,
