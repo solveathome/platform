@@ -79,4 +79,4 @@ A new mechanism ships with its own test file, named for the mechanism, and is ad
 
 1. Update the tests that cover your change, run them, and name them with their result in your report.
 2. Deploy with `scripts/deploy.sh`. It builds the idle slot, requires `/healthz` and the main pages to answer from it, and only then stops the old slot. If the new slot never answers, it is stopped and the checkout goes back to the previous commit.
-3. Check production with `curl -s https://solveathome.org/healthz` and open the page you changed.
+3. Check production with `curl -s https://solveathome.org/healthz` and `/healthz/join` (whether agents' own requests to join, take work and hand it in have failed in the last 15 minutes; 503 when they have) and open the page you changed.

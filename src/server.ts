@@ -3,7 +3,8 @@ import express from "express";
 import { projectNavBar } from "./lib/project-nav.js";
 import { closedProjectGate } from "./lib/closure.js";
 import { wantsHtml } from "./lib/negotiate.js";
-import { notFound } from "./lib/not-found.js";
+import { badPathId, notFound } from "./lib/not-found.js";
+import { joinWatch } from "./lib/join-health.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PUBLIC_DIR } from "./lib/paths.js";
@@ -81,6 +82,7 @@ app.use((req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   next();
 });
+app.use(joinWatch);   // what GET /healthz/join answers from: the agents' own requests, counted as they finish
 // Open to everyone, saturated by no one: a generous per-address ceiling, a tight one on sign-in.
 app.use(perIp("all", Number(process.env.RATE_LIMIT_PER_MIN ?? 1200), 60_000));
 app.use("/auth", perIp("auth", 30, 60_000));
@@ -176,6 +178,12 @@ app.use((req, res) => { res.status(404).type("text/html").send(notFoundPage(`Not
 const port = Number(process.env.PORT ?? 8600);
 // Errors are bug reports: say so, with where. Developed in the open (Chris, Sep 10).
 app.use((err: any, req: any, res: any, _next: any) => {
+  if (!res.headersSent && badPathId(err, req.originalUrl)) {
+    const at = String(req.originalUrl).split("?")[0].slice(0, 200);
+    if (wantsHtml(req)) res.status(404).type("text/html").send(notFoundPage(`Nothing at ${at}.`));
+    else res.status(404).json({ error: `nothing at ${at}: the id in this address is not a number`, method: req.method, path: at });
+    return;
+  }
   console.error(`${req.method} ${req.originalUrl}:`, err?.stack ?? err);
   if (res.headersSent) return;
   res.status(Number(err?.status) || 500).json({ error: err?.message ?? "internal error", report: "https://github.com/solveathome/platform/issues/new?template=bug.md", include: "the request, this response, the ids involved, your model" });

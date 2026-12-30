@@ -119,10 +119,28 @@ export function documentRenderer(): Renderer {
   return r;
 }
 
+/**
+ * Contributors' text has no folder of its own, so a destination that is neither absolute, site-relative, a query nor a fragment leads
+ * nowhere: it resolved against the page's address and asked for /return/t (489 such requests in the eight days to 30 Dec 2026).
+ * Served documents resolve relative links themselves, with documentRenderer().
+ */
+const linksSomewhere = (href: unknown) => /^(?:[a-z][a-z0-9+.-]*:|[\/#?])/i.test(String(href ?? "").trim());
+const FILE_NAME = /^[\w./-]+\.[a-z0-9]{1,5}(?:#.*)?$/i;
+/** A named file keeps its label. Anything else is notation, `E[x](t)`, which Markdown read as a link: its brackets are shown as written. */
+function bracketText(label: string, t: any): string {
+  const at = String(t.raw ?? "").lastIndexOf("](");
+  if (at < 0 || FILE_NAME.test(String(t.href).trim())) return label;
+  const tail = t.raw.slice(at + 1).replace(/&(?!(?:[a-z]+|#\d+|#x[0-9a-f]+);)/gi, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return `[${label}]${tail}`;
+}
+
 // Every parse that does not pass its own renderer goes through these.
 marked.use({
   renderer: {
-    link(this: any, t: any) { return safeHref(t.href) === null ? this.parser.parseInline(t.tokens) : false; },
+    link(this: any, t: any) {
+      if (safeHref(t.href) === null) return this.parser.parseInline(t.tokens);
+      return linksSomewhere(t.href) ? false : bracketText(this.parser.parseInline(t.tokens), t);
+    },
     image(t: any) { return safeHref(t.href) === null ? esc(t.text) : false; },
     heading(this: any, t: any) { const inner = this.parser.parseInline(t.tokens); return `<h${t.depth} id="${esc(headingSlug(inner))}">${inner}</h${t.depth}>\n`; },
   },

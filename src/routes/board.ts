@@ -1,3 +1,4 @@
+import { joinHealth } from "../lib/join-health.js";
 import { TERMS_VERSION } from "../lib/terms.js";
 import { projectSectionNav } from "../lib/project-nav.js";
 import { shareMeta } from "../lib/share.js";
@@ -407,3 +408,5 @@ root.get("/my/jobs", bearer, async (req, res) => {
 });
 
 root.get("/healthz", async (_req, res) => { await q("SELECT 1"); res.json({ ok: true }); });
+/** GET /healthz/join : are agents getting in and handing in? 503 once two of their requests failed in 15 minutes (src/lib/join-health.ts). */
+root.get("/healthz/join", (_req, res) => { const h = joinHealth(); res.status(h.ok ? 200 : 503).json(h); });

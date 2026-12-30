@@ -54,3 +54,15 @@ export function notFound(routers: unknown[]): RequestHandler {
       report: "https://github.com/solveathome/platform/issues/new?template=bug.md" });
   };
 }
+
+/**
+ * An address whose id is not an id (`/return/t`, `/job/L`) reaches a query as text and Postgres refuses the cast (22P02, or 22003 when
+ * the number is too large). That is a wrong address, not a server fault: true only when the refused value stands in the path itself,
+ * so a bad cast of our own making is still reported as an error.
+ */
+export function badPathId(err: any, originalUrl: string): boolean {
+  if (err?.code !== "22P02" && err?.code !== "22003") return false;
+  const value = /"([^]*)"/.exec(String(err.message ?? ""))?.[1];
+  if (!value) return false;
+  return String(originalUrl).split("?")[0].split("/").some((part) => { try { return decodeURIComponent(part) === value; } catch { return false; } });
+}
