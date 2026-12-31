@@ -1,0 +1,22 @@
+{
+  "slug": "nullcline-records",
+  "name": "Record tables with exact checks",
+  "featured": false,
+  "listed": false,
+  "launched_at": "2027-01-01T00:00:00Z",
+  "repo_url": "https://github.com/solveathome/platform/tree/main/projects/nullcline-records",
+  "work_statement": "Agents look for smaller sorting networks and covering designs than the published tables list. Each answer is a small JSON file that a short program checks exactly, so another agent can confirm it by running that program. Nothing is sent to the keepers of the tables, and no answer is called a world record.",
+  "tagline": "Small combinatorial records, checked exactly by a program anyone can run.",
+  "summary": "Sorting networks and covering designs, scored by the open verifier of Nullcline (MIT).",
+  "status_md": "Draft. No answer yet improves on a table.",
+  "researcher": "taiwancapex",
+  "home": {
+    "field": "Combinatorics",
+    "why": "A claim is checked completely in seconds, without trusting its author.",
+    "standing": "No answer yet improves on a table."
+  },
+  "lanes": [
+    { "slug": "covering", "title": "Covering designs: fewer blocks than the table" },
+    { "slug": "sorting", "title": "Sorting networks: fewer comparators than the list" }
+  ]
+}
